@@ -1,5 +1,5 @@
 name: Lumen
-version: "3.4.1"
+version: "3.4.2"
 slug: lumen
 description: Household AI assistant (Direct Telegram Bot + News + Home Assistant + Cameras + Charts + Image Gen + Read-only Telethon + Silpo MCP) powered by Gemini API
 homeassistant_api: true

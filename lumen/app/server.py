@@ -49,7 +49,7 @@ from .users import (
 )
 
 
-VERSION = "3.4.1"
+VERSION = "3.4.2"
 CONFIG_DIR = os.environ.get("LUMEN_CONFIG_DIR", "/config")
 DATA_DIR = os.environ.get("LUMEN_DATA_DIR", "/data")
 BOOKS_DIR = os.path.join(DATA_DIR, "books")
@@ -2114,6 +2114,7 @@ class LumenServer:
         for t in targets:
             header = f"<i>(повідомлення від {escape_html(user.effective_name)})</i>\n\n" if t.chat_id != user.chat_id else ""
             await self.tg_bot.send_message(t.chat_id, header + markdown_to_telegram_html(msg_text), reply_markup=kb)
+            self.storage.add_message(t.chat_id, "model", f"[Повідомлення від {user.effective_name}] {msg_text}")
             sent_to.append(t.effective_name)
         print(f"LUMEN_MSG from={user.chat_id} to={','.join(sent_to)} len={len(msg_text)}", flush=True)
         return {"ok": True, "sent_to": sent_to}
@@ -2415,6 +2416,7 @@ class LumenServer:
                     try:
                         await self._send_direct_tg(target_cid, msg)
                         self.storage.mark_reminder_sent(rid, sent_at=now_ts)
+                        self.storage.add_message(target_cid, "model", f"[Нагадування] {r['text']}")
                         print(f"LUMEN_REMINDER sent id={rid} target={target_cid} overdue={overdue_sec}s", flush=True)
                     except Exception as exc:
                         print(f"LUMEN_REMINDER send_err id={rid} err={exc}", flush=True)
@@ -2469,15 +2471,18 @@ class LumenServer:
                 print(f"LUMEN_CAM silent cam={camera_eid} topic={topic}", flush=True)
                 return
             caption = f"📷 <b>{escape_html(camera_eid)}</b>: {markdown_to_telegram_html(verdict)}"
+            hist_note = f"[Камера {camera_eid}] {verdict}"
         except Exception as exc:
             # Fail-safe: never drop a camera alert if Gemini fails/times out
             print(f"LUMEN_CAM failsafe cam={camera_eid} err={exc}", flush=True)
             caption = f"📷 <b>{escape_html(camera_eid)}</b>: не вдалося проаналізувати, перевір самостійно."
+            hist_note = f"[Камера {camera_eid}] не вдалося проаналізувати"
         ext = "png" if "png" in mime else "jpg"
         for sub in subscribers:
             try:
                 if self.tg_bot is not None:
                     await self.tg_bot.send_photo(sub.chat_id, photo_bytes, caption=caption, filename=f"cam.{ext}")
+                    self.storage.add_message(sub.chat_id, "model", hist_note)
             except Exception as exc:
                 print(f"LUMEN_CAM send_err target={sub.chat_id} err={exc}", flush=True)
 
@@ -2532,6 +2537,7 @@ class LumenServer:
                         for sub in subscribers:
                             try:
                                 await self._send_direct_tg(sub.chat_id, formatted)
+                                self.storage.add_message(sub.chat_id, "model", res.text)
                             except Exception as exc:
                                 print(f"LUMEN_PROACTIVE send_err target={sub.chat_id} err={exc}", flush=True)
                         print(f"LUMEN_PROACTIVE sent topic={topic} recipients={len(subscribers)} len={len(res.text)}", flush=True)
