@@ -452,6 +452,7 @@ class LumenServer:
                 wf.writeframes(audio_bytes)
             wav_bytes = buf.getvalue()
 
+        t_stt_start = time.monotonic()
         try:
             stt_coro = self.brain.transcribe_audio(
                 wav_bytes,
@@ -459,12 +460,14 @@ class LumenServer:
                 chat_id=HOUSEHOLD_CHAT_ID,
             )
             voice_info: dict[str, Any] = {}
+            vid_ms = 0
             mic_enroll_cid = self._active_mic_enroll_chat_id if self.voice_id_enabled else ""
             if mic_enroll_cid and mic_enroll_cid in self._voice_enroll_pending:
                 text, (emb, dur) = await asyncio.gather(
                     stt_coro,
                     self.voice_id_engine.extract_embedding(wav_bytes),
                 )
+                vid_ms = int((time.monotonic() - t_stt_start) * 1000)
                 enroll_user = self.users.get(mic_enroll_cid)
                 await self._record_voice_enroll_embedding(
                     enroll_user,
@@ -489,6 +492,7 @@ class LumenServer:
                         threshold=self.voice_id_threshold,
                     ),
                 )
+                vid_ms = int((time.monotonic() - t_stt_start) * 1000)
                 matched_user = self.users.get(match.chat_id) if match.chat_id else None
                 matched_name = matched_user.effective_name if matched_user else match.chat_id
                 pretty_scores = {
@@ -519,7 +523,8 @@ class LumenServer:
             else:
                 text = await stt_coro
                 self._last_voice_speaker = None
-            print(f"LUMEN_STT lang={language or 'auto'} bytes={len(wav_bytes)} len={len(text)}", flush=True)
+            stt_ms = int((time.monotonic() - t_stt_start) * 1000)
+            print(f"LUMEN_STT lang={language or 'auto'} bytes={len(wav_bytes)} len={len(text)} ms={stt_ms} vid_ms={vid_ms}", flush=True)
             resp_payload: dict[str, Any] = {"ok": True, "text": text, "language": language}
             if voice_info:
                 resp_payload["voice_id"] = voice_info
@@ -626,23 +631,29 @@ class LumenServer:
             return web.json_response({"ok": False, "error": "household_profile_missing"}, status=500)
 
         spoken_via_speaker = False
+        t_conv_start = time.monotonic()
+        llm_ms = 0
+        tts_ms = 0
         async with self._get_lock(user.chat_id):
             try:
                 res = await self.brain.chat(user, text)
+                llm_ms = int((time.monotonic() - t_conv_start) * 1000)
                 answer = res.text
                 already_announced = bool(res.announced_to_telegram)
                 # If the model already called announce tool directly, don't speak twice
                 if speak_via_speaker and answer and not already_announced:
                     self._tts_speaking = True
+                    t_tts_start = time.monotonic()
                     try:
                         if self.tts_provider == "gemini" and os.path.isdir("/media"):
                             clean_for_tts = strip_markdown_for_tts(answer)
                             media_id, media_type = await self._synthesize_to_media_source(clean_for_tts)
+                            tts_ms = int((time.monotonic() - t_tts_start) * 1000)
                             prev_vol = await self._apply_speaker_tts_volume()
                             try:
                                 await self.ha.play_media_url(self.speaker_entity, media_id, media_type=media_type)
                                 spoken_via_speaker = True
-                                print(f"LUMEN_TTS voice={self.tts_voice} target=conversation chars={len(clean_for_tts)}", flush=True)
+                                print(f"LUMEN_TTS voice={self.tts_voice} target=conversation chars={len(clean_for_tts)} synth_ms={tts_ms}", flush=True)
                                 if prev_vol is not None:
                                     # Wait briefly for playback to complete before restoring previous volume
                                     started = False
@@ -683,7 +694,8 @@ class LumenServer:
                 }, status=500)
 
         clean_speech = strip_markdown_for_tts(answer)
-        print(f"LUMEN_CONV replied user={user.chat_id} len={len(answer)} speaker={spoken_via_speaker}", flush=True)
+        total_ms = int((time.monotonic() - t_conv_start) * 1000)
+        print(f"LUMEN_CONV replied user={user.chat_id} len={len(answer)} speaker={spoken_via_speaker} llm_ms={llm_ms} tts_synth_ms={tts_ms} total_ms={total_ms}", flush=True)
         if (
             self.voice_mirror_to_telegram
             and self.tg_bot is not None
