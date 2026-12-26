@@ -12,6 +12,20 @@ rest_command:
         "prompt": {{ prompt | default('', true) | tojson }}
       }
 
+  lumen_tts:
+    url: http://local-lumen:8010/tts
+    method: POST
+    timeout: 60
+    content_type: application/json
+    payload: |
+      {
+        "text": {{ text | default('', true) | tojson }},
+        "speaker": {{ speaker | default('', true) | tojson }},
+        "voice": {{ voice | default('', true) | tojson }},
+        "style_hint": {{ style_hint | default('', true) | tojson }},
+        "play": {{ play | default(true, true) | tojson }}
+      }
+
   lumen_connector:
     url: http://local-lumen:8010/connector
     method: POST

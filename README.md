@@ -77,18 +77,19 @@ Start the **Lumen** add-on and check the logs for:
 LUMEN started version=3.3.0 lang=en ...
 ```
 
-### 3. (Optional) Speaker Announcements & Voice Agent
-- **Speaker announcements (`announce` tool):** Lumen does not require any custom script by default. If you want Lumen to announce messages on your home speakers (with automatic volume set/restore), copy [`examples/announce_script.yaml`](examples/announce_script.yaml) into your `scripts.yaml`, replace `target_speaker` and `tts_engine` with your own entities, and set `"announce_script": "script.lumen_announce"` in `config.json`.
-- **Voice Agent (`lumen_conversation`):** Copy `custom_components/lumen_conversation/` into `/config/custom_components/`, restart HA, and add the **Lumen** integration in **Settings → Devices & Services**. By default it returns plain text directly to your Home Assistant Assist pipeline (no custom script required).
+### 3. (Optional) Self-Contained Voice & Announcements
+Lumen is **fully self-contained out of the box** — one Gemini API key powers both reasoning and natural speech (`tts_provider: "gemini"`, default voice `Enzo`). No `tts.piper`, Nabu Casa, or custom announcement scripts are required:
+- Add [`examples/rest_commands.yaml`](examples/rest_commands.yaml) to call **`POST /ask`** (text/JSON) and **`POST /tts`** (speaks via built-in Gemini TTS on any `media_player.*` speaker, automatically tracked in `/tokens`).
+- **Voice Agent (`lumen_conversation`):** Copy `custom_components/lumen_conversation/` into `/config/custom_components/`, restart HA, and add the **Lumen** integration in **Settings → Devices & Services**.
+- **Want to use your own free/local HA TTS instead?** You can optionally set `"announce_script": "script.your_script"` in `config.json` (e.g. using `tts.piper` or another Home Assistant `tts.*` engine).
 
-### 4. (Optional) Add `lumen_ask` & Blueprints
-1. Add [`examples/rest_commands.yaml`](examples/rest_commands.yaml) to your `configuration.yaml` and reload `rest_command`.
-2. Import any blueprint from [`blueprints/automation/lumen/`](blueprints/automation/lumen/):
-   - `weather_summary.yaml`
-   - `calendar_summary.yaml`
-   - `arrive_home_greeting.yaml`
-   - `news_filter.yaml` *(edit your news preferences directly in the HA UI!)*
-   - `camera_motion_alert.yaml`
+### 4. (Optional) Import Ready-to-Use Blueprints
+Import any blueprint from [`blueprints/automation/lumen/`](blueprints/automation/lumen/):
+- `weather_summary.yaml`
+- `calendar_summary.yaml`
+- `arrive_home_greeting.yaml`
+- `news_filter.yaml` *(edit your news preferences directly in the HA UI!)*
+- `camera_motion_alert.yaml`
 
 ---
 

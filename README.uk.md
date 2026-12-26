@@ -45,8 +45,9 @@
    - [`examples/config.example.json`](examples/config.example.json) → `config.json` (за потреби вистав `"language": "uk"`);
    - [`examples/secrets.example.json`](examples/secrets.example.json) → `secrets.json` (`chmod 600`) і заповни ключі Gemini та Telegram-бота.
 4. Запусти аддон і перевір у логах: `LUMEN started version=3.3.0 ...`.
-5. **Озвучка на колонки (опціонально):** Lumen не вимагає жодних кастомних скриптів із коробки. Якщо хочеш голосові оголошення (з автопідняттям і поверненням гучності), скопіюй приклад [`examples/announce_script.yaml`](examples/announce_script.yaml) у `scripts.yaml`, заміни `target_speaker` і `tts_engine` на свої сутності та вкажи `"announce_script": "script.lumen_announce"` у `config.json`.
-6. За бажанням підключи [`examples/rest_commands.yaml`](examples/rest_commands.yaml), шаблони з [`blueprints/automation/lumen/`](blueprints/automation/lumen/) та голосову інтеграцію `custom_components/lumen_conversation/` (за замовчуванням вона повертає текст у стандартний Assist pipeline).
+5. **Повністю самодостатній голос (без зайвих сутностей):** Lumen із коробки закриває і інтелект, і голос одним API-ключем Gemini (`tts_provider: "gemini"`, голос за замовчуванням `Enzo`) — підключай [`examples/rest_commands.yaml`](examples/rest_commands.yaml) для **`POST /ask`** і **`POST /tts`** (озвучує будь-яку фразу на твою колонку й одразу рахує токени в `/tokens`).
+   - *Якщо хочеш використовувати власний/безкоштовний TTS у Home Assistant (наприклад, `tts.piper` або інший `tts.*`), просто вкажи свій скрипт у `"announce_script"` в `config.json`.*
+6. За бажанням імпортуй готові шаблони з [`blueprints/automation/lumen/`](blueprints/automation/lumen/) та голосову інтеграцію `custom_components/lumen_conversation/`.
 
 ---
 

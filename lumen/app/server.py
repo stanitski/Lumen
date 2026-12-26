@@ -49,7 +49,7 @@ from .users import (
 )
 
 
-VERSION = "3.3.0"
+VERSION = "3.4.0"
 CONFIG_DIR = os.environ.get("LUMEN_CONFIG_DIR", "/config")
 DATA_DIR = os.environ.get("LUMEN_DATA_DIR", "/data")
 BOOKS_DIR = os.path.join(DATA_DIR, "books")
@@ -316,6 +316,66 @@ class LumenServer:
         except Exception as exc:
             print(f"LUMEN_NEWS error={exc}", flush=True)
             return web.json_response({"status": "retry", "reason_code": "gemini_error"})
+
+    async def handle_tts(self, request: web.Request) -> web.Response:
+        """Self-contained TTS endpoint for HA automations (Gemini TTS -> 48k MP3 -> optional speaker playback).
+        Accepts JSON: {text, speaker?, voice?, style_hint?, play?}
+        """
+        assert self.ha is not None and self.brain is not None
+        try:
+            payload = await request.json()
+        except Exception:
+            return web.json_response({"ok": False, "error": "bad_json"}, status=400)
+        text = str(payload.get("text") or payload.get("message") or "").strip()
+        if not text:
+            return web.json_response({"ok": False, "error": "empty_text"}, status=400)
+        speaker = str(payload.get("speaker") or self.book_speaker_entity or "").strip()
+        voice = str(payload.get("voice") or self.tts_voice or "Enzo").strip()
+        style_hint = str(payload.get("style_hint") or "").strip()
+        play_now = bool(payload.get("play", True)) and bool(speaker)
+        try:
+            orig_voice = self.tts_voice
+            if voice and voice != self.tts_voice:
+                self.tts_voice = voice
+            try:
+                media_id, media_type = await self._synthesize_to_media_source(
+                    text,
+                    style_hint=style_hint,
+                    chat_id=HOUSEHOLD_CHAT_ID,
+                )
+            finally:
+                self.tts_voice = orig_voice
+            if play_now:
+                prev_vol = await self._apply_speaker_tts_volume()
+                try:
+                    await self.ha.play_media_url(speaker, media_id, media_type=media_type)
+                    started = False
+                    for _ in range(16):
+                        await asyncio.sleep(0.4)
+                        if await self.ha.get_entity_state(speaker) in ("playing", "buffering"):
+                            started = True
+                            break
+                    if started:
+                        waited = 0.0
+                        while waited < 120.0:
+                            await asyncio.sleep(0.8)
+                            waited += 0.8
+                            if await self.ha.get_entity_state(speaker) not in ("playing", "buffering"):
+                                break
+                finally:
+                    await self._restore_speaker_volume(prev_vol)
+            print(f"LUMEN_TTS_API voice={voice} speaker={speaker or 'none'} play={play_now} len={len(text)}", flush=True)
+            return web.json_response({
+                "ok": True,
+                "media_id": media_id,
+                "media_type": media_type,
+                "speaker": speaker,
+                "voice": voice,
+                "played": play_now,
+            })
+        except Exception as exc:
+            print(f"LUMEN_TTS_API error={exc}", flush=True)
+            return web.json_response({"ok": False, "error": str(exc)}, status=502)
 
     async def handle_ask(self, request: web.Request) -> web.Response:
         """Unified lightweight endpoint for external HA automations (flash-lite, no history/tools).
@@ -2621,6 +2681,7 @@ def build_app(srv: LumenServer) -> web.Application:
     app.on_cleanup.append(srv.on_cleanup)
     app.router.add_get("/health", srv.handle_health)
     app.router.add_post("/ask", srv.handle_ask)
+    app.router.add_post("/tts", srv.handle_tts)
     app.router.add_post("/news/process", srv.handle_news_process)
     app.router.add_post("/text", srv.handle_text)
     app.router.add_post("/connector", srv.handle_connector)
