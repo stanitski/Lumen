@@ -16,10 +16,10 @@ from typing import Any
 
 import aiohttp
 
-DEFAULT_MODEL_NAME = "3dspeaker_campplus_sv_en_voxceleb_16k.onnx"
+DEFAULT_MODEL_NAME = "3dspeaker_speech_campplus_sv_en_voxceleb_16k.onnx"
 DEFAULT_MODEL_URL = (
     "https://github.com/k2-fsa/sherpa-onnx/releases/download/"
-    "speaker-recongition-models/3dspeaker_campplus_sv_en_voxceleb_16k.onnx"
+    "speaker-recongition-models/3dspeaker_speech_campplus_sv_en_voxceleb_16k.onnx"
 )
 DEFAULT_MODEL_DIR = "/data/voice_models"
 SAMPLE_RATE = 16000
