@@ -204,6 +204,8 @@ class LumenServer:
         self._active_mic_enroll_chat_id: str = ""
         self._last_mic_enroll_ts: float = 0.0
         self._last_voice_speaker: dict[str, Any] | None = None
+        self._tts_speaking: bool = False
+        self._tts_cooldown_until: float = 0.0
 
     def _get_lock(self, chat_id: str) -> asyncio.Lock:
         lock = self._user_locks.get(chat_id)
@@ -433,6 +435,11 @@ class LumenServer:
         if not audio_bytes:
             return web.json_response({"ok": False, "error": "empty_audio"}, status=400)
 
+        # Ignore self-echo when Lumen is actively speaking through the room speaker
+        if self._tts_speaking or time.time() < self._tts_cooldown_until:
+            print("LUMEN_STT ignored=self_echo", flush=True)
+            return web.json_response({"ok": True, "text": "", "language": language, "ignored": "self_echo"})
+
         # Wrap raw PCM in a valid WAV header if needed.
         if audio_bytes[:4] == b"RIFF":
             wav_bytes = audio_bytes
@@ -595,6 +602,15 @@ class LumenServer:
                 "spoken_via_speaker": False,
                 "user": "voice_enroll",
             })
+        if not req_chat_id and (self._tts_speaking or time.time() < self._tts_cooldown_until):
+            print("LUMEN_CONV ignored=self_echo", flush=True)
+            return web.json_response({
+                "ok": True,
+                "text": "",
+                "speech": "",
+                "spoken_via_speaker": False,
+                "ignored": "self_echo",
+            })
         if not req_chat_id and self.voice_id_enabled and not self.voice_id_log_only and self._last_voice_speaker:
             lvs = self._last_voice_speaker
             if (time.time() - float(lvs.get("ts") or 0)) <= 30.0 and lvs.get("matched") and lvs.get("chat_id"):
@@ -617,6 +633,7 @@ class LumenServer:
                 already_announced = bool(res.announced_to_telegram)
                 # If the model already called announce tool directly, don't speak twice
                 if speak_via_speaker and answer and not already_announced:
+                    self._tts_speaking = True
                     try:
                         if self.tts_provider == "gemini" and os.path.isdir("/media"):
                             clean_for_tts = strip_markdown_for_tts(answer)
@@ -653,6 +670,9 @@ class LumenServer:
                             spoken_via_speaker = bool(ann.get("ok"))
                         except Exception as exc2:
                             print(f"LUMEN_CONV announce_err={exc2}", flush=True)
+                    finally:
+                        self._tts_speaking = False
+                        self._tts_cooldown_until = time.time() + 1.5
             except Exception as exc:
                 print(f"LUMEN_CONV error={exc}", flush=True)
                 return web.json_response({
