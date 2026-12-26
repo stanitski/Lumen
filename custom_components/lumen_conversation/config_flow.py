@@ -7,9 +7,9 @@ import voluptuous as vol
 from homeassistant import config_entries
 
 from .const import (
-    CONF_SPEAK_VIA_TALK2,
+    CONF_SPEAK_VIA_SPEAKER,
     CONF_URL,
-    DEFAULT_SPEAK_VIA_TALK2,
+    DEFAULT_SPEAK_VIA_SPEAKER,
     DEFAULT_URL,
     DOMAIN,
 )
@@ -26,6 +26,6 @@ class LumenConversationConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
 
         schema = vol.Schema({
             vol.Required(CONF_URL, default=DEFAULT_URL): str,
-            vol.Required(CONF_SPEAK_VIA_TALK2, default=DEFAULT_SPEAK_VIA_TALK2): bool,
+            vol.Required(CONF_SPEAK_VIA_SPEAKER, default=DEFAULT_SPEAK_VIA_SPEAKER): bool,
         })
         return self.async_show_form(step_id="user", data_schema=schema)

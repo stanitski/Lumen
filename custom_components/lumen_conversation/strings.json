@@ -3,10 +3,10 @@
     "step": {
       "user": {
         "title": "Lumen Conversation",
-        "description": "Підключення локального аддона Lumen як розмовного агента Assist.",
+        "description": "Connect your local Lumen add-on as a Home Assistant Assist conversation agent.",
         "data": {
-          "url": "URL ендпоінта /conversation",
-          "speak_via_talk2": "Озвучувати відповіді через колонки (Talk-2)"
+          "url": "Endpoint URL (/conversation)",
+          "speak_via_speaker": "Speak replies via configured home speaker / announce script"
         }
       }
     }

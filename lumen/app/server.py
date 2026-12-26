@@ -373,7 +373,7 @@ class LumenServer:
         text = str(payload.get("text") or "").strip()
         if not text:
             return web.json_response({"ok": False, "error": "empty_text"}, status=400)
-        speak_via_talk2 = bool(payload.get("speak_via_talk2", True))
+        speak_via_speaker = bool(payload.get("speak_via_speaker", payload.get("speak_via_talk2", False)))
         req_chat_id = str(payload.get("chat_id") or "").strip()
         user = self.users.get(req_chat_id) if req_chat_id else self.users.get(HOUSEHOLD_CHAT_ID)
         if user is None or not user.is_approved:
@@ -381,14 +381,14 @@ class LumenServer:
         if user is None:
             return web.json_response({"ok": False, "error": "household_profile_missing"}, status=500)
 
-        spoken_via_talk2 = False
+        spoken_via_speaker = False
         async with self._get_lock(user.chat_id):
             try:
                 res = await self.brain.chat(user, text)
                 answer = res.text
                 already_announced = bool(res.announced_to_telegram)
                 # If the model already called announce tool directly, don't speak twice
-                if speak_via_talk2 and answer and not already_announced:
+                if speak_via_speaker and answer and not already_announced:
                     try:
                         if self.tts_provider == "gemini" and os.path.isdir("/media"):
                             clean_for_tts = strip_markdown_for_tts(answer)
@@ -396,7 +396,7 @@ class LumenServer:
                             prev_vol = await self._apply_speaker_tts_volume()
                             try:
                                 await self.ha.play_media_url(self.book_speaker_entity, media_id, media_type=media_type)
-                                spoken_via_talk2 = True
+                                spoken_via_speaker = True
                                 print(f"LUMEN_TTS voice={self.tts_voice} target=conversation chars={len(clean_for_tts)}", flush=True)
                                 if prev_vol is not None:
                                     # Wait briefly for playback to complete before restoring previous volume
@@ -417,30 +417,30 @@ class LumenServer:
                                 await self._restore_speaker_volume(prev_vol)
                         else:
                             ann = await self.ha.announce(answer, allow_while_sleeping=True)
-                            spoken_via_talk2 = bool(ann.get("ok"))
+                            spoken_via_speaker = bool(ann.get("ok"))
                     except Exception as exc:
-                        print(f"LUMEN_CONV tts_err={exc}, falling back to talk_2", flush=True)
+                        print(f"LUMEN_CONV tts_err={exc}, falling back to announce_script", flush=True)
                         try:
                             ann = await self.ha.announce(answer, allow_while_sleeping=True)
-                            spoken_via_talk2 = bool(ann.get("ok"))
+                            spoken_via_speaker = bool(ann.get("ok"))
                         except Exception as exc2:
-                            print(f"LUMEN_CONV talk2_err={exc2}", flush=True)
+                            print(f"LUMEN_CONV announce_err={exc2}", flush=True)
             except Exception as exc:
                 print(f"LUMEN_CONV error={exc}", flush=True)
                 return web.json_response({
                     "ok": False,
                     "speech": "Вибач, зараз не зміг обробити запит.",
                     "text": f"Помилка: {str(exc)[:180]}",
-                    "spoken_via_talk2": False,
+                    "spoken_via_speaker": False,
                 }, status=500)
 
         clean_speech = strip_markdown_for_tts(answer)
-        print(f"LUMEN_CONV replied user={user.chat_id} len={len(answer)} talk2={spoken_via_talk2}", flush=True)
+        print(f"LUMEN_CONV replied user={user.chat_id} len={len(answer)} speaker={spoken_via_speaker}", flush=True)
         return web.json_response({
             "ok": True,
             "speech": clean_speech,
             "text": answer,
-            "spoken_via_talk2": spoken_via_talk2,
+            "spoken_via_speaker": spoken_via_speaker,
         })
 
     async def handle_connector(self, request: web.Request) -> web.Response:

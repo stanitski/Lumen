@@ -13,7 +13,7 @@ from homeassistant.helpers import intent
 from homeassistant.helpers.aiohttp_client import async_get_clientsession
 from homeassistant.helpers.entity_platform import AddEntitiesCallback
 
-from .const import CONF_SPEAK_VIA_TALK2, CONF_URL, DEFAULT_SPEAK_VIA_TALK2, DEFAULT_URL
+from .const import CONF_SPEAK_VIA_SPEAKER, CONF_URL, DEFAULT_SPEAK_VIA_SPEAKER, DEFAULT_URL
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -53,12 +53,12 @@ class LumenConversationEntity(conversation.ConversationEntity):
         chat_log: conversation.ChatLog,
     ) -> conversation.ConversationResult:
         url = str(self.entry.data.get(CONF_URL) or DEFAULT_URL).strip()
-        speak_via_talk2 = bool(self.entry.data.get(CONF_SPEAK_VIA_TALK2, DEFAULT_SPEAK_VIA_TALK2))
+        speak_via_speaker = bool(self.entry.data.get(CONF_SPEAK_VIA_SPEAKER, DEFAULT_SPEAK_VIA_SPEAKER))
         session = async_get_clientsession(self.hass)
 
         payload = {
             "text": user_input.text,
-            "speak_via_talk2": speak_via_talk2,
+            "speak_via_speaker": speak_via_speaker,
             "conversation_id": chat_log.conversation_id,
         }
 
@@ -90,9 +90,9 @@ class LumenConversationEntity(conversation.ConversationEntity):
         )
 
         intent_response = intent.IntentResponse(language=user_input.language)
-        # When Talk-2 handles audio output, return empty speech so the satellite doesn't speak twice
+        # When the home speaker handles audio output, return empty speech so the satellite doesn't speak twice
         # (and Assist UI still shows the full text from chat_log / display_text).
-        intent_response.async_set_speech("" if speak_via_talk2 else speech_text)
+        intent_response.async_set_speech("" if speak_via_speaker else speech_text)
         return conversation.ConversationResult(
             response=intent_response,
             conversation_id=chat_log.conversation_id,
