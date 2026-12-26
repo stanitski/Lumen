@@ -8,6 +8,14 @@
 
 ---
 
+## Screenshots
+
+| Permissions Card (`/users`) | Token & Cost Tracking (`/tokens`) | Shared Audiobooks (`/books`) |
+| :---: | :---: | :---: |
+| ![Permissions Card](docs/screenshots/users-card.jpg) | ![Token & Cost Tracking](docs/screenshots/tokens-report.jpg) | ![Shared Audiobooks](docs/screenshots/audiobook-player.jpg) |
+
+---
+
 ## Features
 
 - **Direct Telegram Bot (multi-user & role-based)**
