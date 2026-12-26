@@ -3,9 +3,9 @@
   "name": "Lumen Conversation",
   "codeowners": ["@stanitski"],
   "config_flow": true,
-  "dependencies": ["conversation"],
+  "dependencies": ["conversation", "stt"],
   "documentation": "http://local-lumen:8010/health",
   "iot_class": "local_polling",
   "requirements": [],
-  "version": "1.0.0"
+  "version": "1.1.0"
 }

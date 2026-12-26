@@ -377,6 +377,73 @@ class LumenServer:
             print(f"LUMEN_TTS_API error={exc}", flush=True)
             return web.json_response({"ok": False, "error": str(exc)}, status=502)
 
+    async def handle_stt(self, request: web.Request) -> web.Response:
+        """Self-contained STT endpoint for Home Assistant Assist (stt.lumen).
+        Accepts raw audio/wav (or raw 16kHz mono s16le PCM) body, or JSON {audio_b64, language?}.
+        """
+        assert self.brain is not None
+        import base64 as _b64
+        import io as _io
+        import wave as _wave
+
+        language = str(request.query.get("language") or "").strip()
+        ctype = (request.content_type or "").lower()
+        audio_bytes = b""
+        sample_rate = 16000
+        try:
+            sample_rate = int(request.query.get("sample_rate") or 16000)
+        except Exception:
+            sample_rate = 16000
+
+        if "application/json" in ctype:
+            try:
+                payload = await request.json()
+            except Exception:
+                return web.json_response({"ok": False, "error": "bad_json"}, status=400)
+            b64 = str(payload.get("audio_b64") or "").strip()
+            if not b64:
+                return web.json_response({"ok": False, "error": "empty_audio"}, status=400)
+            try:
+                audio_bytes = _b64.b64decode(b64)
+            except Exception:
+                return web.json_response({"ok": False, "error": "bad_base64"}, status=400)
+            if payload.get("language"):
+                language = str(payload.get("language")).strip()
+            if payload.get("sample_rate"):
+                try:
+                    sample_rate = int(payload.get("sample_rate"))
+                except Exception:
+                    pass
+        else:
+            audio_bytes = await request.read()
+
+        if not audio_bytes:
+            return web.json_response({"ok": False, "error": "empty_audio"}, status=400)
+
+        # Wrap raw PCM in a valid WAV header if needed.
+        if audio_bytes[:4] == b"RIFF":
+            wav_bytes = audio_bytes
+        else:
+            buf = _io.BytesIO()
+            with _wave.open(buf, "wb") as wf:
+                wf.setnchannels(1)
+                wf.setsampwidth(2)
+                wf.setframerate(sample_rate)
+                wf.writeframes(audio_bytes)
+            wav_bytes = buf.getvalue()
+
+        try:
+            text = await self.brain.transcribe_audio(
+                wav_bytes,
+                language=language,
+                chat_id=HOUSEHOLD_CHAT_ID,
+            )
+            print(f"LUMEN_STT lang={language or 'auto'} bytes={len(wav_bytes)} len={len(text)}", flush=True)
+            return web.json_response({"ok": True, "text": text, "language": language})
+        except Exception as exc:
+            print(f"LUMEN_STT error={exc}", flush=True)
+            return web.json_response({"ok": False, "error": str(exc)}, status=502)
+
     async def handle_ask(self, request: web.Request) -> web.Response:
         """Unified lightweight endpoint for external HA automations (flash-lite, no history/tools).
         Accepts JSON: {prompt|instructions, system_prompt?, response_format: 'text'|'json', task_name?, temperature?, max_output_tokens?}
@@ -2709,6 +2776,7 @@ def build_app(srv: LumenServer) -> web.Application:
     app.on_cleanup.append(srv.on_cleanup)
     app.router.add_get("/health", srv.handle_health)
     app.router.add_post("/ask", srv.handle_ask)
+    app.router.add_post("/stt", srv.handle_stt)
     app.router.add_post("/tts", srv.handle_tts)
     app.router.add_post("/news/process", srv.handle_news_process)
     app.router.add_post("/text", srv.handle_text)

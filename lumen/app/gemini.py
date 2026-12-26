@@ -1662,3 +1662,49 @@ class GeminiBrain:
             except json.JSONDecodeError:
                 return {"ok": False, "error": "invalid_json", "raw": raw_text[:500], "data": {}}
         return {"ok": True, "data": raw_text, "format": "text"}
+
+    async def transcribe_audio(
+        self,
+        wav_bytes: bytes,
+        language: str = "",
+        chat_id: str = "",
+    ) -> str:
+        """Transcribe short WAV audio via Gemini flash-lite (no history, no tools)."""
+        if not wav_bytes:
+            return ""
+        prompt = (
+            "Transcribe the spoken audio verbatim as plain text. "
+            "Do not answer the question, do not add quotes, labels, timestamps, or explanations. "
+            "If there is no intelligible speech, return an empty string."
+        )
+        lang = str(language or "").strip()
+        if lang:
+            prompt = f"Expected language: {lang}. " + prompt
+        b64_audio = base64.b64encode(wav_bytes).decode("ascii")
+        body: dict[str, Any] = {
+            "contents": [
+                {
+                    "role": "user",
+                    "parts": [
+                        {"inline_data": {"mime_type": "audio/wav", "data": b64_audio}},
+                        {"text": prompt},
+                    ],
+                }
+            ],
+            "generationConfig": {
+                "temperature": 0.0,
+                "maxOutputTokens": 256,
+            },
+        }
+        data = await self._generate(
+            self.news_model,
+            body,
+            timeout=25,
+            chat_id=chat_id or HOUSEHOLD_CHAT_ID,
+        )
+        cands = data.get("candidates") or []
+        if not cands:
+            return ""
+        parts = (cands[0].get("content") or {}).get("parts") or []
+        text = "".join(p.get("text", "") for p in parts if not p.get("thought")).strip()
+        return text
