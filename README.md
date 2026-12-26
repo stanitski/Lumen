@@ -44,6 +44,13 @@
 - **Household Communication & Polls**
   - Send messages/instructions to a specific resident or everyone (`"all"` excludes author).
   - Interactive Telegram polls with automatic summary to the author once everyone votes.
+- **Self-Contained Full Voice Stack (No Nabu Casa Required!)**
+  - **Custom offline wake word `"Hey Lumen"`** (`microWakeWord` v2) for Home Assistant Voice PE (`probability_cutoff: 0.95`).
+  - **Built-in STT (`stt.lumen` / `POST /stt`)** powered by Gemini `flash-lite` — works in any language with zero Nabu Casa subscription.
+  - **Offline Speaker Identification (`Voice ID`)** powered by `sherpa-onnx` (~29 MB CAM++ ONNX model, stores only compact embeddings in SQLite). Enroll directly from your **Voice PE microphone** via `/voice enroll` (quiet 3-sample flow!).
+  - **Personal Routing & Safe Guest Fallback:** recognized residents get their personal memory, health, and books; unknown voices/guests safely fall back to the shared `household` profile.
+  - **Telegram Voice Mirroring (`voice_mirror_to_telegram`):** recognized voice conversations are mirrored straight to that resident's Telegram chat (`0` extra tokens) so answers, numbers, and lists are always at hand.
+  - **TTS Self-Echo Guard & Concise Voice Mode:** ignores its own speaker output and automatically asks Gemini for crisp 1–2 sentence spoken answers (keeps full reasoning & web search!).
 - **Unified Lightweight `POST /ask` Endpoint + Blueprints**
   - Single endpoint on `flash-lite` (no history/tools) supporting `response_format: "text"` or `"json"`.
   - Ready-to-use Home Assistant blueprints for weather, calendar, welcome-home greetings, RSS news filtering, and smart camera motion alerts.
@@ -74,14 +81,16 @@ In `/addon_configs/local_lumen/` (or `/app_configs/local_lumen/`):
 
 Start the **Lumen** add-on and check the logs for:
 ```text
-LUMEN started version=3.3.0 lang=en ...
+LUMEN started version=3.5.0 lang=en ...
 ```
 
-### 3. (Optional) Self-Contained Voice & Announcements
-Lumen is **fully self-contained out of the box** — one Gemini API key powers both reasoning and natural speech (`tts_provider: "gemini"`, default voice `Enzo`). No `tts.piper`, Nabu Casa, or custom announcement scripts are required:
+### 3. (Optional) Self-Contained Voice, STT, Wake Word & Voice ID
+Lumen is **fully self-contained out of the box** — one Gemini API key powers chat, **speech-to-text (`stt.lumen`)**, and natural speech (**`tts_provider: "gemini"`**, default voice `Enzo`). No Nabu Casa, `tts.piper`, or custom announcement scripts are required:
 - Add [`examples/rest_commands.yaml`](examples/rest_commands.yaml) to call **`POST /ask`** (text/JSON) and **`POST /tts`** (speaks via built-in Gemini TTS on any `media_player.*` speaker, automatically tracked in `/tokens`).
-- **Voice Agent (`lumen_conversation`):** Copy `custom_components/lumen_conversation/` into `/config/custom_components/`, restart HA, and add the **Lumen** integration in **Settings → Devices & Services**.
+- **Voice Agent + STT (`lumen_conversation`):** Copy `custom_components/lumen_conversation/` into `/config/custom_components/`, restart HA, and add the **Lumen** integration in **Settings → Devices & Services**. It registers both **`conversation.lumen`** and **`stt.lumen`**.
+- **Assist Pipeline:** Go to **Settings → Voice assistants → Lumen** and select **Lumen** for both **Conversation agent** and **Speech-to-text (STT)**.
 - **Want to use your own free/local HA TTS instead?** You can optionally set `"announce_script": "script.your_script"` in `config.json` (e.g. using `tts.piper` or another Home Assistant `tts.*` engine).
+- **Offline Voice ID:** Set `"voice_id_enabled": true` in `config.json`, send `/voice enroll` in Telegram, and speak 3 short phrases directly into Voice PE (see [`docs/CONFIGURATION.md`](docs/CONFIGURATION.md) for tuning & tips).
 
 ### 4. (Optional) Import Ready-to-Use Blueprints
 Import any blueprint from [`blueprints/automation/lumen/`](blueprints/automation/lumen/):
@@ -100,6 +109,7 @@ micro_wake_word:
     - model: https://raw.githubusercontent.com/stanitski/Lumen/main/wake_words/hey_lumen.json
       id: hey_lumen
 ```
+> **Low-RAM tip (HA Green / Raspberry Pi):** if ESPHome crashes with `Killed signal terminated program cc1plus`, add `compile_process_limit: 1` under `esphome:` or compile on a desktop PC (`esphome run`, ~4 min first build, ~45 s subsequent OTA updates). See [`docs/CONFIGURATION.md`](docs/CONFIGURATION.md) for the full guide.
 
 ---
 
