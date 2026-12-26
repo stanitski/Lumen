@@ -189,6 +189,7 @@ class LumenServer:
         self.tts_provider = str(cfg.get("tts_provider") or "gemini").strip().lower()
         self.tts_model = str(cfg.get("tts_model") or "gemini-3.8-flash-lite-tts").strip()
         self.tts_voice = str(cfg.get("tts_voice") or "Enzo").strip()
+        self.announce_script = str(cfg.get("announce_script") or "").strip()
 
     def _get_lock(self, chat_id: str) -> asyncio.Lock:
         lock = self._user_locks.get(chat_id)
@@ -199,7 +200,7 @@ class LumenServer:
 
     async def on_startup(self, app: web.Application) -> None:
         self.session = aiohttp.ClientSession()
-        self.ha = HaClient(self.sup_token, self.session)
+        self.ha = HaClient(self.sup_token, self.session, announce_script=self.announce_script)
         if self.telegram_bot_token:
             self.tg_bot = TelegramBotClient(self.telegram_bot_token, self.session)
         if self.tg_api_id and self.tg_api_hash:

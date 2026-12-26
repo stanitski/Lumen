@@ -45,7 +45,8 @@
    - [`examples/config.example.json`](examples/config.example.json) → `config.json` (за потреби вистав `"language": "uk"`);
    - [`examples/secrets.example.json`](examples/secrets.example.json) → `secrets.json` (`chmod 600`) і заповни ключі Gemini та Telegram-бота.
 4. Запусти аддон і перевір у логах: `LUMEN started version=3.3.0 ...`.
-5. За бажанням підключи [`examples/rest_commands.yaml`](examples/rest_commands.yaml), шаблони з [`blueprints/automation/lumen/`](blueprints/automation/lumen/) та голосову інтеграцію `custom_components/lumen_conversation/`.
+5. **Озвучка на колонки (опціонально):** Lumen не вимагає жодних кастомних скриптів із коробки. Якщо хочеш голосові оголошення (з автопідняттям і поверненням гучності), скопіюй приклад [`examples/announce_script.yaml`](examples/announce_script.yaml) у `scripts.yaml`, заміни `target_speaker` і `tts_engine` на свої сутності та вкажи `"announce_script": "script.lumen_announce"` у `config.json`.
+6. За бажанням підключи [`examples/rest_commands.yaml`](examples/rest_commands.yaml), шаблони з [`blueprints/automation/lumen/`](blueprints/automation/lumen/) та голосову інтеграцію `custom_components/lumen_conversation/` (за замовчуванням вона повертає текст у стандартний Assist pipeline).
 
 ---
 

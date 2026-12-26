@@ -98,9 +98,10 @@ def _is_user_entity_allowed(eid: str, area: str | None, user: UserProfile | None
 
 
 class HaClient:
-    def __init__(self, token: str, session: aiohttp.ClientSession) -> None:
+    def __init__(self, token: str, session: aiohttp.ClientSession, announce_script: str = "") -> None:
         self.token = token
         self.session = session
+        self.announce_script = str(announce_script or "").strip()
         self.base_url = "http://supervisor/core/api"
         self.ws_url = "ws://supervisor/core/websocket"
         self._meta_cache: dict[str, Any] = {"at": 0.0, "exposed": set(), "entity_area": {}}
@@ -691,16 +692,23 @@ class HaClient:
             for eid, s in states.items()
             if eid.startswith("person.")
         )
+        if not self.announce_script:
+            return {
+                "ok": False,
+                "skipped": True,
+                "reason": "announce_script_not_configured",
+                "hint": "Set 'announce_script' in config.json (see examples/announce_script.yaml).",
+            }
         tts_clean = self._clean_for_tts(raw_msg) or raw_msg
         chunks = self._split_tts_chunks(tts_clean, max_len=280)
         variables: dict[str, Any] = {"messages": chunks} if len(chunks) > 1 else {"message": chunks[0]}
         await self.rest("POST", "/services/script/turn_on", {
-            "entity_id": "script.talk_2",
+            "entity_id": self.announce_script,
             "variables": variables,
         })
         return {
             "ok": True,
-            "sent_via": "script.talk_2",
+            "sent_via": self.announce_script,
             "message": raw_msg,
             "chunks": len(chunks),
             "delivered_to_telegram": not anyone_home,

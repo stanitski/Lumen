@@ -8,5 +8,7 @@
   "tts_voice": "Enzo",
   "proactive_enabled": true,
   "owner_display_name": "Owner",
+  "announce_script": "",
+  "book_speaker_entity": "",
   "pantry_todo_entity": ""
 }

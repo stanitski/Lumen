@@ -77,7 +77,11 @@ Start the **Lumen** add-on and check the logs for:
 LUMEN started version=3.3.0 lang=en ...
 ```
 
-### 3. (Optional) Add `lumen_ask` & Blueprints
+### 3. (Optional) Speaker Announcements & Voice Agent
+- **Speaker announcements (`announce` tool):** Lumen does not require any custom script by default. If you want Lumen to announce messages on your home speakers (with automatic volume set/restore), copy [`examples/announce_script.yaml`](examples/announce_script.yaml) into your `scripts.yaml`, replace `target_speaker` and `tts_engine` with your own entities, and set `"announce_script": "script.lumen_announce"` in `config.json`.
+- **Voice Agent (`lumen_conversation`):** Copy `custom_components/lumen_conversation/` into `/config/custom_components/`, restart HA, and add the **Lumen** integration in **Settings → Devices & Services**. By default it returns plain text directly to your Home Assistant Assist pipeline (no custom script required).
+
+### 4. (Optional) Add `lumen_ask` & Blueprints
 1. Add [`examples/rest_commands.yaml`](examples/rest_commands.yaml) to your `configuration.yaml` and reload `rest_command`.
 2. Import any blueprint from [`blueprints/automation/lumen/`](blueprints/automation/lumen/):
    - `weather_summary.yaml`
@@ -85,9 +89,6 @@ LUMEN started version=3.3.0 lang=en ...
    - `arrive_home_greeting.yaml`
    - `news_filter.yaml` *(edit your news preferences directly in the HA UI!)*
    - `camera_motion_alert.yaml`
-
-### 4. (Optional) Voice Agent (`lumen_conversation`)
-Copy `custom_components/lumen_conversation/` into `/config/custom_components/`, restart HA, and add the **Lumen** integration in **Settings → Devices & Services**.
 
 ---
 

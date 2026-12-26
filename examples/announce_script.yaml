@@ -1,0 +1,58 @@
+# Optional announcement script for Lumen (`announce` tool & voice fallback)
+# Add this to your `scripts.yaml`, replace the speaker / TTS engine with your own,
+# reload scripts, and set `"announce_script": "script.lumen_announce"` in Lumen's `config.json`.
+
+lumen_announce:
+  alias: Lumen Announce (Example)
+  description: Speaks a short message (or list of chunks) on a Home Assistant speaker and restores previous volume.
+  mode: queued
+  max: 5
+  fields:
+    message:
+      description: Single text message to speak
+      example: "Dinner is ready!"
+    messages:
+      description: Optional list of message chunks (used automatically for longer texts)
+  variables:
+    target_speaker: media_player.living_room_speaker   # <-- change to your speaker
+    tts_engine: tts.home_assistant_cloud               # <-- change to your TTS entity (e.g. tts.piper, tts.google_translate_en_com)
+    speak_volume: 0.6                                  # <-- desired announcement volume (0.0 - 1.0)
+    prev_volume: "{{ state_attr(target_speaker, 'volume_level') | float(speak_volume) }}"
+    chunk_list: >-
+      {% if messages is defined and messages is iterable and messages is not string %}
+        {{ messages }}
+      {% elif message is defined and message | string | trim != '' %}
+        {{ [message | string] }}
+      {% else %}
+        {{ [] }}
+      {% endif %}
+  sequence:
+    - condition: template
+      value_template: "{{ chunk_list | count > 0 }}"
+    - action: media_player.volume_set
+      target:
+        entity_id: "{{ target_speaker }}"
+      data:
+        volume_level: "{{ speak_volume }}"
+      continue_on_error: true
+    - repeat:
+        for_each: "{{ chunk_list }}"
+        sequence:
+          - action: tts.speak
+            target:
+              entity_id: "{{ tts_engine }}"
+            data:
+              media_player_entity_id: "{{ target_speaker }}"
+              message: "{{ repeat.item }}"
+              cache: false
+          - delay:
+              seconds: 2
+          - wait_template: "{{ states(target_speaker) not in ['playing', 'buffering'] }}"
+            timeout: "00:01:00"
+            continue_on_timeout: true
+    - action: media_player.volume_set
+      target:
+        entity_id: "{{ target_speaker }}"
+      data:
+        volume_level: "{{ prev_volume }}"
+      continue_on_error: true
