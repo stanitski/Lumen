@@ -88,7 +88,7 @@ Import any blueprint from [`blueprints/automation/lumen/`](blueprints/automation
 - `weather_summary.yaml`
 - `calendar_summary.yaml`
 - `arrive_home_greeting.yaml`
-- `news_filter.yaml` *(edit your news preferences directly in the HA UI!)*
+- `news_filter.yaml` *(edit your news preferences directly in the HA UI! See [`docs/NEWS_PIPELINE.md`](docs/NEWS_PIPELINE.md) for the full RSS → filter → morning TTS diagram.)*
 - `camera_motion_alert.yaml`
 
 ---

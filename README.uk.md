@@ -47,7 +47,7 @@
 4. Запусти аддон і перевір у логах: `LUMEN started version=3.3.0 ...`.
 5. **Повністю самодостатній голос (без зайвих сутностей):** Lumen із коробки закриває і інтелект, і голос одним API-ключем Gemini (`tts_provider: "gemini"`, голос за замовчуванням `Enzo`) — підключай [`examples/rest_commands.yaml`](examples/rest_commands.yaml) для **`POST /ask`** і **`POST /tts`** (озвучує будь-яку фразу на твою колонку й одразу рахує токени в `/tokens`).
    - *Якщо хочеш використовувати власний/безкоштовний TTS у Home Assistant (наприклад, `tts.piper` або інший `tts.*`), просто вкажи свій скрипт у `"announce_script"` в `config.json`.*
-6. За бажанням імпортуй готові шаблони з [`blueprints/automation/lumen/`](blueprints/automation/lumen/) та голосову інтеграцію `custom_components/lumen_conversation/`.
+6. За бажанням імпортуй готові шаблони з [`blueprints/automation/lumen/`](blueprints/automation/lumen/) (див. повну схему новин у [`docs/NEWS_PIPELINE.md`](docs/NEWS_PIPELINE.md)) та голосову інтеграцію `custom_components/lumen_conversation/`.
 
 ---
 
