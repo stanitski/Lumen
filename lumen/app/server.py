@@ -54,7 +54,7 @@ CONFIG_DIR = os.environ.get("LUMEN_CONFIG_DIR", "/config")
 DATA_DIR = os.environ.get("LUMEN_DATA_DIR", "/data")
 BOOKS_DIR = os.path.join(DATA_DIR, "books")
 TTS_MEDIA_DIR = os.environ.get("LUMEN_TTS_MEDIA_DIR", "/media/lumen_tts")
-DEFAULT_BOOK_SPEAKER = ""
+DEFAULT_SPEAKER = ""
 TTS_ENGINE_ID = ""
 MAX_AUTH_CARDS_PER_HOUR = 5
 PENDING_REMINDER_COOLDOWN_SEC = 6 * 3600
@@ -184,7 +184,7 @@ class LumenServer:
         self._awaiting_name: dict[str, dict[str, Any]] = {}
         self._book_tasks: dict[str, asyncio.Task[Any]] = {}
         self._book_stop_events: dict[str, asyncio.Event] = {}
-        self.book_speaker_entity = str(cfg.get("book_speaker_entity") or DEFAULT_BOOK_SPEAKER).strip()
+        self.speaker_entity = str(cfg.get("speaker_entity") or DEFAULT_SPEAKER).strip()
         self.book_tts_engine = str(cfg.get("book_tts_engine") or TTS_ENGINE_ID).strip()
         self.tts_provider = str(cfg.get("tts_provider") or "gemini").strip().lower()
         self.tts_model = str(cfg.get("tts_model") or "gemini-3.8-flash-lite-tts").strip()
@@ -329,7 +329,7 @@ class LumenServer:
         text = str(payload.get("text") or payload.get("message") or "").strip()
         if not text:
             return web.json_response({"ok": False, "error": "empty_text"}, status=400)
-        speaker = str(payload.get("speaker") or self.book_speaker_entity or "").strip()
+        speaker = str(payload.get("speaker") or self.speaker_entity or "").strip()
         voice = str(payload.get("voice") or self.tts_voice or "Enzo").strip()
         style_hint = str(payload.get("style_hint") or "").strip()
         play_now = bool(payload.get("play", True)) and bool(speaker)
@@ -461,7 +461,7 @@ class LumenServer:
                             media_id, media_type = await self._synthesize_to_media_source(clean_for_tts)
                             prev_vol = await self._apply_speaker_tts_volume()
                             try:
-                                await self.ha.play_media_url(self.book_speaker_entity, media_id, media_type=media_type)
+                                await self.ha.play_media_url(self.speaker_entity, media_id, media_type=media_type)
                                 spoken_via_speaker = True
                                 print(f"LUMEN_TTS voice={self.tts_voice} target=conversation chars={len(clean_for_tts)}", flush=True)
                                 if prev_vol is not None:
@@ -469,7 +469,7 @@ class LumenServer:
                                     started = False
                                     for _ in range(20):
                                         await asyncio.sleep(0.4)
-                                        if await self.ha.get_entity_state(self.book_speaker_entity) in ("playing", "buffering"):
+                                        if await self.ha.get_entity_state(self.speaker_entity) in ("playing", "buffering"):
                                             started = True
                                             break
                                     if started:
@@ -477,7 +477,7 @@ class LumenServer:
                                         while waited < 60.0:
                                             await asyncio.sleep(0.8)
                                             waited += 0.8
-                                            if await self.ha.get_entity_state(self.book_speaker_entity) not in ("playing", "buffering"):
+                                            if await self.ha.get_entity_state(self.speaker_entity) not in ("playing", "buffering"):
                                                 break
                             finally:
                                 await self._restore_speaker_volume(prev_vol)
@@ -1239,7 +1239,7 @@ class LumenServer:
                 await self.ha.rest(
                     "POST",
                     "/services/media_player/media_stop",
-                    {"entity_id": self.book_speaker_entity},
+                    {"entity_id": self.speaker_entity},
                     timeout=8,
                 )
             except Exception:
@@ -1352,7 +1352,7 @@ class LumenServer:
         """Apply HA tts_volume_day / tts_volume_night (matching Talk-2) and return previous speaker volume."""
         assert self.ha is not None
         try:
-            _sp_state, sp_attrs = await self.ha.get_entity_attrs(self.book_speaker_entity)
+            _sp_state, sp_attrs = await self.ha.get_entity_attrs(self.speaker_entity)
             raw_prev = sp_attrs.get("volume_level")
             prev_vol = float(raw_prev) if isinstance(raw_prev, (int, float)) else None
             sleeping = await self.ha.get_entity_state("input_boolean.sleeping")
@@ -1360,8 +1360,8 @@ class LumenServer:
             raw_target = await self.ha.get_entity_state(helper_eid)
             target_vol = float(raw_target)
             if prev_vol is None or abs(prev_vol - target_vol) >= 0.02:
-                await self.ha.set_media_volume(self.book_speaker_entity, target_vol)
-                print(f"LUMEN_TTS volume_set speaker={self.book_speaker_entity} prev={prev_vol} target={target_vol}", flush=True)
+                await self.ha.set_media_volume(self.speaker_entity, target_vol)
+                print(f"LUMEN_TTS volume_set speaker={self.speaker_entity} prev={prev_vol} target={target_vol}", flush=True)
             return prev_vol
         except Exception as exc:
             print(f"LUMEN_TTS volume_set_err={exc}", flush=True)
@@ -1371,8 +1371,8 @@ class LumenServer:
         if prev_volume is None or self.ha is None:
             return
         try:
-            await self.ha.set_media_volume(self.book_speaker_entity, prev_volume)
-            print(f"LUMEN_TTS volume_restored speaker={self.book_speaker_entity} vol={round(prev_volume, 2)}", flush=True)
+            await self.ha.set_media_volume(self.speaker_entity, prev_volume)
+            print(f"LUMEN_TTS volume_restored speaker={self.speaker_entity} vol={round(prev_volume, 2)}", flush=True)
         except Exception as exc:
             print(f"LUMEN_TTS volume_restore_err={exc}", flush=True)
 
@@ -1473,7 +1473,7 @@ class LumenServer:
 
                 prev_vol = await self._apply_speaker_tts_volume()
                 await self.ha.play_media_url(
-                    self.book_speaker_entity,
+                    self.speaker_entity,
                     f"media-source://media_source/local/lumen_tts/{play_name}",
                     media_type=ctype,
                 )
@@ -1501,7 +1501,7 @@ class LumenServer:
                     if stop_ev.is_set():
                         break
                     await asyncio.sleep(0.5)
-                    if await self.ha.get_entity_state(self.book_speaker_entity) in ("playing", "buffering"):
+                    if await self.ha.get_entity_state(self.speaker_entity) in ("playing", "buffering"):
                         started = True
                         break
                 waited = 0.0
@@ -1509,7 +1509,7 @@ class LumenServer:
                     while waited < 3000.0 and not stop_ev.is_set():
                         await asyncio.sleep(1.5)
                         waited += 1.5
-                        if await self.ha.get_entity_state(self.book_speaker_entity) not in ("playing", "buffering"):
+                        if await self.ha.get_entity_state(self.speaker_entity) not in ("playing", "buffering"):
                             break
                 if not stop_ev.is_set():
                     updated = self.storage.update_book_progress(book_id, end_off, save_prev=False, viewer_chat_id=viewer_id)
@@ -1566,7 +1566,7 @@ class LumenServer:
                 else:
                     next_tts_task = None
 
-                await self.ha.play_media_url(self.book_speaker_entity, media_url, media_type=media_type)
+                await self.ha.play_media_url(self.speaker_entity, media_url, media_type=media_type)
 
                 # Wait for playback to start
                 started = False
@@ -1574,7 +1574,7 @@ class LumenServer:
                     if stop_ev.is_set():
                         break
                     await asyncio.sleep(0.5)
-                    st = await self.ha.get_entity_state(self.book_speaker_entity)
+                    st = await self.ha.get_entity_state(self.speaker_entity)
                     if st in ("playing", "buffering"):
                         started = True
                         break
@@ -1589,7 +1589,7 @@ class LumenServer:
                     while waited < 360.0 and not stop_ev.is_set():
                         await asyncio.sleep(1.5)
                         waited += 1.5
-                        st = await self.ha.get_entity_state(self.book_speaker_entity)
+                        st = await self.ha.get_entity_state(self.speaker_entity)
                         if st not in ("playing", "buffering"):
                             break
                 if stop_ev.is_set():
