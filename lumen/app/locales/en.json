@@ -56,6 +56,7 @@
   "book.btn_telegram": "🎧 Telegram (1 chapter)",
   "book.btn_stop": "⏹ Stop",
   "book.btn_delete": "🗑 Delete",
+  "book.btn_back_list": "◀️ Back to library",
   "book.empty": "The shared library is empty. Just send me an <b>.epub</b>, <b>.fb2</b>, or <b>.txt</b> file and I can read it aloud!",
   "book.header": "<b>Shared library (each listener has their own bookmark):</b>",
 

@@ -49,7 +49,7 @@ from .users import (
 )
 
 
-VERSION = "3.4.0"
+VERSION = "3.4.1"
 CONFIG_DIR = os.environ.get("LUMEN_CONFIG_DIR", "/config")
 DATA_DIR = os.environ.get("LUMEN_DATA_DIR", "/data")
 BOOKS_DIR = os.path.join(DATA_DIR, "books")
@@ -1160,25 +1160,34 @@ class LumenServer:
         rows.append(util_row)
         return {"inline_keyboard": rows}
 
+    def _build_book_card(self, user: UserProfile, book: dict[str, Any]) -> tuple[str, dict[str, Any]]:
+        lang = self._user_lang(user)
+        au = f"\n{escape_html(book['author'])}" if book.get("author") else ""
+        text = (
+            f"📖 <b>{escape_html(book['title'])}</b>{au}\n"
+            f"{self._book_progress_line(book, lang=lang)}"
+        )
+        can_del = user.is_admin or str(book.get("owner_chat_id") or book["chat_id"]) == user.chat_id
+        kb = self._book_controls_kb(user, int(book["id"]), include_delete=can_del)
+        kb["inline_keyboard"].append([{"text": t("book.btn_back_list", lang), "callback_data": "lumen_book:list"}])
+        return text, kb
+
     def _build_books_overview(self, user: UserProfile) -> tuple[str, dict[str, Any] | None]:
         lang = self._user_lang(user)
         viewer_id = self._effective_book_owner_id(user)
         books = self.storage.list_books(viewer_id, shared=True)
         if not books:
             return t("book.empty", lang), None
-        lines = [t("book.header", lang)]
         kb_rows: list[list[dict[str, str]]] = []
-        for b in books[:10]:
-            au = f" — {escape_html(b['author'])}" if b.get("author") else ""
-            lines.append(f"• #{b['id']} <b>{escape_html(b['title'])}</b>{au}\n  {self._book_progress_line(b, lang=lang)}")
-            row: list[dict[str, str]] = []
-            if user.has_cap("ha_announce") or user.is_system:
-                row.append({"text": f"🔊 #{b['id']}", "callback_data": f"lumen_book:speaker:{b['id']}"})
-            row.append({"text": f"🎧 #{b['id']}", "callback_data": f"lumen_book:telegram:{b['id']}"})
-            if user.is_admin or str(b.get("owner_chat_id") or b["chat_id"]) == user.chat_id:
-                row.append({"text": f"🗑 #{b['id']}", "callback_data": f"lumen_book:delete:{b['id']}"})
-            kb_rows.append(row)
-        return "\n".join(lines), {"inline_keyboard": kb_rows}
+        for b in books[:15]:
+            total = max(1, int(b.get("total_chars") or 1))
+            cur = max(0, min(int(b.get("current_offset") or 0), total))
+            pct = round(cur * 100 / total)
+            short_title = str(b.get("title") or "").strip()
+            if len(short_title) > 36:
+                short_title = short_title[:35].rstrip() + "…"
+            kb_rows.append([{"text": f"📖 {short_title} · {pct}%", "callback_data": f"lumen_book:open:{b['id']}"}])
+        return t("book.header", lang), {"inline_keyboard": kb_rows}
 
     async def _handle_book_upload(self, user: UserProfile, chat_id: str, doc: dict[str, Any]) -> None:
         assert self.tg_bot is not None
@@ -1745,6 +1754,12 @@ class LumenServer:
             return
         parts = data.split(":")
         action = parts[1] if len(parts) > 1 else ""
+        if action == "list":
+            txt, kb = self._build_books_overview(user)
+            await self.tg_bot.answer_callback_query(cb_id)
+            if msg_id:
+                await self.tg_bot.edit_message_text(chat_id, msg_id, txt, reply_markup=kb)
+            return
         try:
             bid = int(parts[2])
         except (IndexError, ValueError):
@@ -1753,6 +1768,13 @@ class LumenServer:
         book = self._resolve_book_for_user(user, bid)
         if not book:
             await self.tg_bot.answer_callback_query(cb_id, "Книгу не знайдено")
+            return
+
+        if action == "open":
+            txt, kb = self._build_book_card(user, book)
+            await self.tg_bot.answer_callback_query(cb_id)
+            if msg_id:
+                await self.tg_bot.edit_message_text(chat_id, msg_id, txt, reply_markup=kb)
             return
 
         if action == "speaker":
