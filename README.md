@@ -108,7 +108,8 @@ HA Blueprints (POST /ask) ─────┘        ├── SQLite (users, mem
 Lumen is free and open-source under the [MIT License](LICENSE).
 If it saves you time or makes your smart home smarter, you can support future development:
 
-- **Monobank Jar (UA / International):** [Support Lumen on Monobank](https://send.monobank.ua/jar/2rKAQAho8X)
+- **Buy Me a Coffee (International):** [buymeacoffee.com/stanitski](https://buymeacoffee.com/stanitski)
+- **Monobank Jar (Ukraine):** [Support Lumen on Monobank](https://send.monobank.ua/jar/2rKAQAho8X)
 - **GitHub Stars:** Star this repo to help others discover Lumen!
 
 ---

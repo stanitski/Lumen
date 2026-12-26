@@ -52,5 +52,6 @@
 ## Підтримати проєкт
 
 Lumen — безкоштовний open-source проєкт під ліцензією [MIT](LICENSE).
-- **Monobank Банка:** [Підтримати Lumen](https://send.monobank.ua/jar/2rKAQAho8X)
+- **Monobank Банка (Україна):** [Підтримати Lumen](https://send.monobank.ua/jar/2rKAQAho8X)
+- **Buy Me a Coffee (міжнародна підтримка):** [buymeacoffee.com/stanitski](https://buymeacoffee.com/stanitski)
 - **Зірка на GitHub:** допомагає іншим знайти проєкт!
