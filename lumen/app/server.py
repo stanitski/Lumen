@@ -201,6 +201,7 @@ class LumenServer:
         self.voice_id_engine = VoiceIdEngine(model_dir=os.path.join(DATA_DIR, "voice_models"))
         self._voice_enroll_pending: dict[str, list[list[float]]] = {}
         self._active_mic_enroll_chat_id: str = ""
+        self._last_mic_enroll_ts: float = 0.0
         self._last_voice_speaker: dict[str, Any] | None = None
 
     def _get_lock(self, chat_id: str) -> asyncio.Lock:
@@ -465,6 +466,7 @@ class LumenServer:
                     source="mic",
                 )
                 self._last_voice_speaker = None
+                self._last_mic_enroll_ts = time.time()
                 print(
                     f"LUMEN_VOICE_ID mic_enroll_sample user={mic_enroll_cid} dur={dur:.2f} ok={bool(emb)}",
                     flush=True,
@@ -582,6 +584,16 @@ class LumenServer:
             return web.json_response({"ok": False, "error": "empty_text"}, status=400)
         speak_via_speaker = bool(payload.get("speak_via_speaker", False))
         req_chat_id = str(payload.get("chat_id") or "").strip()
+        # Skip LLM reply during active Voice PE microphone enrollment (just capture the voiceprint silently)
+        if not req_chat_id and self._last_mic_enroll_ts and (time.time() - self._last_mic_enroll_ts) <= 15.0:
+            self._last_mic_enroll_ts = 0.0
+            return web.json_response({
+                "ok": True,
+                "text": "Зразок голосу прийнято.",
+                "speech": "",
+                "spoken_via_speaker": False,
+                "user": "voice_enroll",
+            })
         if not req_chat_id and self.voice_id_enabled and not self.voice_id_log_only and self._last_voice_speaker:
             lvs = self._last_voice_speaker
             if (time.time() - float(lvs.get("ts") or 0)) <= 30.0 and lvs.get("matched") and lvs.get("chat_id"):
