@@ -1,5 +1,10 @@
 # Optional announcement script for Lumen (`announce` tool & voice fallback)
-# Add this to your `scripts.yaml`, replace the speaker / TTS engine with your own,
+# NOTE: By default, Lumen already uses its built-in Gemini TTS (`tts_provider: "gemini"`, `tts_voice: "Enzo"`)
+# and does NOT need this script or any `tts.*` entity for audiobooks or direct speaker playback.
+# Use this script ONLY if you want free/local HA TTS (e.g. `tts.piper`) or custom multi-room speaker logic
+# for short household announcements.
+#
+# To enable: add to your `scripts.yaml`, replace `target_speaker` / `tts_engine` with your own entities,
 # reload scripts, and set `"announce_script": "script.lumen_announce"` in Lumen's `config.json`.
 
 lumen_announce:
@@ -15,7 +20,7 @@ lumen_announce:
       description: Optional list of message chunks (used automatically for longer texts)
   variables:
     target_speaker: media_player.living_room_speaker   # <-- change to your speaker
-    tts_engine: tts.home_assistant_cloud               # <-- change to your TTS entity (e.g. tts.piper, tts.google_translate_en_com)
+    tts_engine: tts.piper                              # <-- change to your HA TTS entity (e.g. tts.piper, tts.home_assistant_cloud, tts.google_translate_en_com)
     speak_volume: 0.6                                  # <-- desired announcement volume (0.0 - 1.0)
     prev_volume: "{{ state_attr(target_speaker, 'volume_level') | float(speak_volume) }}"
     chunk_list: >-
