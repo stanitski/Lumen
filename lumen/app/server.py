@@ -200,6 +200,7 @@ class LumenServer:
         self.voice_id_log_only = bool(cfg.get("voice_id_log_only", True))
         self.voice_id_engine = VoiceIdEngine(model_dir=os.path.join(DATA_DIR, "voice_models"))
         self._voice_enroll_pending: dict[str, list[list[float]]] = {}
+        self._active_mic_enroll_chat_id: str = ""
         self._last_voice_speaker: dict[str, Any] | None = None
 
     def _get_lock(self, chat_id: str) -> asyncio.Lock:
@@ -449,8 +450,27 @@ class LumenServer:
                 chat_id=HOUSEHOLD_CHAT_ID,
             )
             voice_info: dict[str, Any] = {}
-            profiles = self.storage.list_voice_profiles() if self.voice_id_enabled else []
-            if self.voice_id_enabled and profiles:
+            mic_enroll_cid = self._active_mic_enroll_chat_id if self.voice_id_enabled else ""
+            if mic_enroll_cid and mic_enroll_cid in self._voice_enroll_pending:
+                text, (emb, dur) = await asyncio.gather(
+                    stt_coro,
+                    self.voice_id_engine.extract_embedding(wav_bytes),
+                )
+                enroll_user = self.users.get(mic_enroll_cid)
+                await self._record_voice_enroll_embedding(
+                    enroll_user,
+                    mic_enroll_cid,
+                    emb,
+                    dur,
+                    source="mic",
+                )
+                self._last_voice_speaker = None
+                print(
+                    f"LUMEN_VOICE_ID mic_enroll_sample user={mic_enroll_cid} dur={dur:.2f} ok={bool(emb)}",
+                    flush=True,
+                )
+                voice_info = {"enrolling": True, "chat_id": mic_enroll_cid, "duration_sec": round(dur, 2)}
+            elif self.voice_id_enabled and (profiles := self.storage.list_voice_profiles()):
                 text, match = await asyncio.gather(
                     stt_coro,
                     self.voice_id_engine.identify(
@@ -1043,14 +1063,18 @@ class LumenServer:
             )
         if sub in ("enroll", "add", "record", "start"):
             self._voice_enroll_pending[user.chat_id] = []
+            self._active_mic_enroll_chat_id = user.chat_id
             return (
                 "🎙 <b>Реєстрація голосу (0/3)</b>\n"
-                "Надішли мені <b>3 короткі голосові повідомлення</b> по 3–5 секунд "
-                "(звичайним голосом, без фонової музики — наприклад, скажи якісь різні фрази).\n"
+                "Скажи <b>«Hey Lumen»</b> і <b>3 короткі фрази</b> (по 3–5 секунд) прямо в <b>розумну колонку (Voice PE)</b> — "
+                "так я запам'ятаю твій голос саме з того мікрофона, через який ми спілкуємось!\n"
+                "<i>(Або, якщо зручніше, можеш надіслати 3 голосові сюди в Telegram.)</i>\n"
                 "Скасувати: <code>/voice cancel</code>."
             )
         if sub in ("cancel", "stop"):
             self._voice_enroll_pending.pop(user.chat_id, None)
+            if self._active_mic_enroll_chat_id == user.chat_id:
+                self._active_mic_enroll_chat_id = ""
             return "Ок, реєстрацію голосу скасовано."
         if sub in ("delete", "remove", "clear", "reset"):
             self._voice_enroll_pending.pop(user.chat_id, None)
@@ -1076,6 +1100,59 @@ class LumenServer:
         lines.append("\nКоманди: <code>/voice enroll</code> • <code>/voice delete</code> • <code>/voice cancel</code>")
         return "\n".join(lines)
 
+    async def _record_voice_enroll_embedding(
+        self,
+        user: UserProfile | None,
+        chat_id: str,
+        emb: list[float],
+        dur: float,
+        source: str = "tg",
+    ) -> None:
+        if self.tg_bot is None:
+            return
+        target_samples = 3
+        if not emb:
+            await self.tg_bot.send_message(
+                chat_id,
+                f"Занадто коротке аудіо ({dur:.1f} с). Потрібно хоча б 1.5–2 секунди мовлення — скажи ще раз 🙂",
+            )
+            return
+        samples = self._voice_enroll_pending.setdefault(chat_id, [])
+        samples.append(emb)
+        count = len(samples)
+        src_label = "з мікрофона Voice PE" if source == "mic" else "з Telegram"
+        if count < target_samples:
+            await self.tg_bot.send_message(
+                chat_id,
+                f"✅ Прийнято зразок <b>{count}/{target_samples}</b> ({dur:.1f} с, {src_label}). Скажи ще {target_samples - count}.",
+            )
+            return
+        avg = average_embeddings(samples)
+        self._voice_enroll_pending.pop(chat_id, None)
+        if self._active_mic_enroll_chat_id == chat_id:
+            self._active_mic_enroll_chat_id = ""
+        target_cid = user.chat_id if user else chat_id
+        target_name = user.effective_name if user else chat_id
+        self.storage.upsert_voice_profile(
+            chat_id=target_cid,
+            embedding=avg,
+            samples_count=len(samples),
+            model_name=VOICE_ID_MODEL_NAME,
+        )
+        print(
+            f"LUMEN_VOICE_ID enrolled user={target_cid} name={target_name} samples={len(samples)} source={source}",
+            flush=True,
+        )
+        mode_note = (
+            "Зараз увімкнено режим <code>log-only</code> — буду записувати score у логи, щоб перевірити точність."
+            if self.voice_id_log_only
+            else "Тепер я впізнаватиму тебе біля розумної колонки!"
+        )
+        await self.tg_bot.send_message(
+            chat_id,
+            f"🎉 <b>Готово!</b> Я запам'ятав твій голос ({len(samples)} зразки, {src_label}, без збереження записів — лише компактний відбиток).\n{mode_note}",
+        )
+
     async def _handle_voice_enroll_sample(
         self,
         user: UserProfile,
@@ -1083,7 +1160,6 @@ class LumenServer:
         msg: dict[str, Any],
     ) -> None:
         assert self.tg_bot is not None
-        target_samples = 3
         await self.tg_bot.send_chat_action(chat_id, "typing")
         try:
             att = await self._extract_attachment(msg)
@@ -1092,42 +1168,7 @@ class LumenServer:
                 return
             _mime, raw = att
             emb, dur = await self.voice_id_engine.extract_embedding(raw)
-            if not emb:
-                await self.tg_bot.send_message(
-                    chat_id,
-                    f"Занадто коротке аудіо ({dur:.1f} с). Потрібно хоча б 1–2 секунди мовлення — запиши ще раз 🙂",
-                )
-                return
-            samples = self._voice_enroll_pending.setdefault(chat_id, [])
-            samples.append(emb)
-            count = len(samples)
-            if count < target_samples:
-                await self.tg_bot.send_message(
-                    chat_id,
-                    f"✅ Прийнято зразок <b>{count}/{target_samples}</b> ({dur:.1f} с). Надішли ще {target_samples - count}.",
-                )
-                return
-            avg = average_embeddings(samples)
-            self._voice_enroll_pending.pop(chat_id, None)
-            self.storage.upsert_voice_profile(
-                chat_id=user.chat_id,
-                embedding=avg,
-                samples_count=len(samples),
-                model_name=VOICE_ID_MODEL_NAME,
-            )
-            print(
-                f"LUMEN_VOICE_ID enrolled user={user.chat_id} name={user.effective_name} samples={len(samples)}",
-                flush=True,
-            )
-            mode_note = (
-                "Зараз увімкнено режим <code>log-only</code> — буду записувати score у логи, щоб перевірити точність."
-                if self.voice_id_log_only
-                else "Тепер я впізнаватиму тебе біля розумної колонки!"
-            )
-            await self.tg_bot.send_message(
-                chat_id,
-                f"🎉 <b>Готово!</b> Я запам'ятав твій голос ({len(samples)} зразки, без збереження записів — лише компактний відбиток).\n{mode_note}",
-            )
+            await self._record_voice_enroll_embedding(user, chat_id, emb, dur, source="tg")
         except Exception as exc:
             print(f"LUMEN_VOICE_ID enroll_err user={chat_id} err={exc}", flush=True)
             await self.tg_bot.send_message(
