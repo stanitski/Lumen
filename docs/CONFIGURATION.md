@@ -41,3 +41,25 @@ None of these are required — Lumen gracefully skips anything that does not exi
    - Use `/link <name> person.xxx` in Telegram to link a resident to their Home Assistant `person.*` entity.
 4. **Custom Event (`lux_notify`):**
    - Emitted by `blueprints/automation/lumen/camera_motion_alert.yaml` to trigger `flash-lite` snapshot analysis (`SILENT` for routine/pets, Telegram photo alert for unusual activity).
+
+---
+
+## Mobile App Setup (Location & Health Sensors)
+
+To let Lumen use a resident's **GPS location** or **phone/watch health sensors**:
+
+1. **Install the Home Assistant Companion App** (iOS / Android) and log in to your Home Assistant server.
+2. **Enable Location (GPS):**
+   - In the app: **Settings → Companion App → Manage sensors → Location sensors → Background location** → **On**.
+   - In your phone OS settings: grant Location permission **Always / Allow all the time** (and disable aggressive battery optimization for the app).
+3. **Enable Health / Activity Sensors (optional):**
+   - **Android:** **Settings → Companion App → Manage sensors** → enable **Health Connect** / **Steps sensor** / **Heart rate** (or link your smartwatch via Health Connect).
+   - **iOS:** enable **Motion & Fitness** permissions and relevant sensors in **Manage sensors**.
+   - Copy the created entity IDs (e.g. `sensor.my_watch_steps`) into `health_sensors` in `config.json`.
+4. **Link the Resident in Lumen:**
+   - Make sure the phone's `device_tracker.*` is attached to the resident's `person.*` entity in Home Assistant.
+   - As admin in Telegram, run:
+     ```text
+     /link Alex person.alex
+     ```
+   - Open `/users` → select the resident → toggle **`Location (GPS)`** on (only if you want Lumen to see their GPS).
