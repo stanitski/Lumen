@@ -47,9 +47,10 @@ from .users import (
     UserRegistry,
     template_capabilities,
 )
+from .voice_id import DEFAULT_MODEL_NAME as VOICE_ID_MODEL_NAME, VoiceIdEngine, average_embeddings
 
 
-VERSION = "3.4.2"
+VERSION = "3.5.0"
 CONFIG_DIR = os.environ.get("LUMEN_CONFIG_DIR", "/config")
 DATA_DIR = os.environ.get("LUMEN_DATA_DIR", "/data")
 BOOKS_DIR = os.path.join(DATA_DIR, "books")
@@ -191,6 +192,15 @@ class LumenServer:
         self.tts_voice = str(cfg.get("tts_voice") or "Enzo").strip()
         self.announce_script = str(cfg.get("announce_script") or "").strip()
         self.health_sensors = cfg.get("health_sensors") if isinstance(cfg.get("health_sensors"), dict) else {}
+        self.voice_id_enabled = bool(cfg.get("voice_id_enabled", False))
+        try:
+            self.voice_id_threshold = float(cfg.get("voice_id_threshold", 0.60))
+        except Exception:
+            self.voice_id_threshold = 0.60
+        self.voice_id_log_only = bool(cfg.get("voice_id_log_only", True))
+        self.voice_id_engine = VoiceIdEngine(model_dir=os.path.join(DATA_DIR, "voice_models"))
+        self._voice_enroll_pending: dict[str, list[list[float]]] = {}
+        self._last_voice_speaker: dict[str, Any] | None = None
 
     def _get_lock(self, chat_id: str) -> asyncio.Lock:
         lock = self._user_locks.get(chat_id)
@@ -433,13 +443,57 @@ class LumenServer:
             wav_bytes = buf.getvalue()
 
         try:
-            text = await self.brain.transcribe_audio(
+            stt_coro = self.brain.transcribe_audio(
                 wav_bytes,
                 language=language,
                 chat_id=HOUSEHOLD_CHAT_ID,
             )
+            voice_info: dict[str, Any] = {}
+            profiles = self.storage.list_voice_profiles() if self.voice_id_enabled else []
+            if self.voice_id_enabled and profiles:
+                text, match = await asyncio.gather(
+                    stt_coro,
+                    self.voice_id_engine.identify(
+                        wav_bytes,
+                        profiles,
+                        threshold=self.voice_id_threshold,
+                    ),
+                )
+                matched_user = self.users.get(match.chat_id) if match.chat_id else None
+                matched_name = matched_user.effective_name if matched_user else match.chat_id
+                pretty_scores = {
+                    (self.users.get(cid).effective_name if self.users.get(cid) else cid): sc
+                    for cid, sc in match.scores.items()
+                }
+                print(
+                    f"LUMEN_VOICE_ID matched={match.matched} speaker={matched_name or 'unknown'} "
+                    f"score={match.score} threshold={self.voice_id_threshold} log_only={self.voice_id_log_only} "
+                    f"dur={match.duration_sec} scores={pretty_scores}"
+                    + (f" err={match.error}" if match.error else ""),
+                    flush=True,
+                )
+                self._last_voice_speaker = {
+                    "ts": time.time(),
+                    "chat_id": match.chat_id if match.matched else "",
+                    "name": matched_name if match.matched else "",
+                    "score": match.score,
+                    "matched": match.matched,
+                }
+                voice_info = {
+                    "matched": match.matched,
+                    "chat_id": match.chat_id if match.matched else "",
+                    "name": matched_name if match.matched else "",
+                    "score": match.score,
+                    "log_only": self.voice_id_log_only,
+                }
+            else:
+                text = await stt_coro
+                self._last_voice_speaker = None
             print(f"LUMEN_STT lang={language or 'auto'} bytes={len(wav_bytes)} len={len(text)}", flush=True)
-            return web.json_response({"ok": True, "text": text, "language": language})
+            resp_payload: dict[str, Any] = {"ok": True, "text": text, "language": language}
+            if voice_info:
+                resp_payload["voice_id"] = voice_info
+            return web.json_response(resp_payload)
         except Exception as exc:
             print(f"LUMEN_STT error={exc}", flush=True)
             return web.json_response({"ok": False, "error": str(exc)}, status=502)
@@ -508,6 +562,14 @@ class LumenServer:
             return web.json_response({"ok": False, "error": "empty_text"}, status=400)
         speak_via_speaker = bool(payload.get("speak_via_speaker", False))
         req_chat_id = str(payload.get("chat_id") or "").strip()
+        if not req_chat_id and self.voice_id_enabled and not self.voice_id_log_only and self._last_voice_speaker:
+            lvs = self._last_voice_speaker
+            if (time.time() - float(lvs.get("ts") or 0)) <= 30.0 and lvs.get("matched") and lvs.get("chat_id"):
+                req_chat_id = str(lvs["chat_id"])
+                print(
+                    f"LUMEN_VOICE_ID routed_conv speaker={lvs.get('name') or req_chat_id} score={lvs.get('score')}",
+                    flush=True,
+                )
         user = self.users.get(req_chat_id) if req_chat_id else self.users.get(HOUSEHOLD_CHAT_ID)
         if user is None or not user.is_approved:
             user = self.users.get(HOUSEHOLD_CHAT_ID)
@@ -809,6 +871,15 @@ class LumenServer:
                 approved.chat_id,
                 "Тебе схвалено! Напиши, як до тебе звертатися, у якому ти місті (якщо не Київ) і який стиль спілкування тобі подобається.",
             )
+        if self.voice_id_enabled:
+            try:
+                await self.tg_bot.send_message(
+                    approved.chat_id,
+                    "🎙 Хочеш, щоб я впізнавав тебе по голосу біля розумної колонки? "
+                    "Напиши <code>/voice enroll</code> і надішли 3 короткі голосові (по 3–5 секунд). Це добровільно.",
+                )
+            except Exception as exc:
+                print(f"LUMEN_VOICE_ID onboarding_hint_err target={target_cid} err={exc}", flush=True)
 
     def _build_user_card(self, target: UserProfile) -> tuple[str, dict[str, Any]]:
         lang = self.language
@@ -962,6 +1033,108 @@ class LumenServer:
             except asyncio.TimeoutError:
                 continue
 
+    def _handle_voice_command(self, user: UserProfile, full_text: str) -> str:
+        toks = full_text.split(maxsplit=1)
+        sub = toks[1].strip().lower() if len(toks) > 1 else "status"
+        if not self.voice_id_enabled:
+            return (
+                "🎙 <b>Voice ID вимкнено</b> у конфігурації (<code>voice_id_enabled: false</code>).\n"
+                "Увімкни його в <code>config.json</code>, щоб реєструвати голоси мешканців."
+            )
+        if sub in ("enroll", "add", "record", "start"):
+            self._voice_enroll_pending[user.chat_id] = []
+            return (
+                "🎙 <b>Реєстрація голосу (0/3)</b>\n"
+                "Надішли мені <b>3 короткі голосові повідомлення</b> по 3–5 секунд "
+                "(звичайним голосом, без фонової музики — наприклад, скажи якісь різні фрази).\n"
+                "Скасувати: <code>/voice cancel</code>."
+            )
+        if sub in ("cancel", "stop"):
+            self._voice_enroll_pending.pop(user.chat_id, None)
+            return "Ок, реєстрацію голосу скасовано."
+        if sub in ("delete", "remove", "clear", "reset"):
+            self._voice_enroll_pending.pop(user.chat_id, None)
+            deleted = self.storage.delete_voice_profile(user.chat_id)
+            return "🗑 Твій голосовий відбиток видалено." if deleted else "У тебе ще немає збереженого голосового відбитка."
+
+        prof = self.storage.get_voice_profile(user.chat_id)
+        mode = "log-only (тільки логування)" if self.voice_id_log_only else "активний (персоналізація)"
+        lines = [
+            "🎙 <b>Voice ID (розпізнавання по голосу)</b>",
+            f"Режим: <code>{mode}</code>",
+            f"Поріг схожості: <code>{self.voice_id_threshold:.2f}</code>",
+            f"Твій профіль: {'✅ зареєстровано (' + str(prof['samples_count']) + ' зр.)' if prof else '— ще не додано'}",
+        ]
+        if user.is_admin:
+            all_profs = self.storage.list_voice_profiles()
+            if all_profs:
+                lines.append("\n<b>Збережені голоси:</b>")
+                for p in all_profs:
+                    pu = self.users.get(p["chat_id"])
+                    pname = pu.effective_name if pu else p["chat_id"]
+                    lines.append(f"• {escape_html(pname)} (<code>{escape_html(p['chat_id'])}</code>) — {p['samples_count']} зр.")
+        lines.append("\nКоманди: <code>/voice enroll</code> • <code>/voice delete</code> • <code>/voice cancel</code>")
+        return "\n".join(lines)
+
+    async def _handle_voice_enroll_sample(
+        self,
+        user: UserProfile,
+        chat_id: str,
+        msg: dict[str, Any],
+    ) -> None:
+        assert self.tg_bot is not None
+        target_samples = 3
+        await self.tg_bot.send_chat_action(chat_id, "typing")
+        try:
+            att = await self._extract_attachment(msg)
+            if att is None:
+                await self.tg_bot.send_message(chat_id, "Не вдалося завантажити голосове. Спробуй ще раз.")
+                return
+            _mime, raw = att
+            emb, dur = await self.voice_id_engine.extract_embedding(raw)
+            if not emb:
+                await self.tg_bot.send_message(
+                    chat_id,
+                    f"Занадто коротке аудіо ({dur:.1f} с). Потрібно хоча б 1–2 секунди мовлення — запиши ще раз 🙂",
+                )
+                return
+            samples = self._voice_enroll_pending.setdefault(chat_id, [])
+            samples.append(emb)
+            count = len(samples)
+            if count < target_samples:
+                await self.tg_bot.send_message(
+                    chat_id,
+                    f"✅ Прийнято зразок <b>{count}/{target_samples}</b> ({dur:.1f} с). Надішли ще {target_samples - count}.",
+                )
+                return
+            avg = average_embeddings(samples)
+            self._voice_enroll_pending.pop(chat_id, None)
+            self.storage.upsert_voice_profile(
+                chat_id=user.chat_id,
+                embedding=avg,
+                samples_count=len(samples),
+                model_name=VOICE_ID_MODEL_NAME,
+            )
+            print(
+                f"LUMEN_VOICE_ID enrolled user={user.chat_id} name={user.effective_name} samples={len(samples)}",
+                flush=True,
+            )
+            mode_note = (
+                "Зараз увімкнено режим <code>log-only</code> — буду записувати score у логи, щоб перевірити точність."
+                if self.voice_id_log_only
+                else "Тепер я впізнаватиму тебе біля розумної колонки!"
+            )
+            await self.tg_bot.send_message(
+                chat_id,
+                f"🎉 <b>Готово!</b> Я запам'ятав твій голос ({len(samples)} зразки, без збереження записів — лише компактний відбиток).\n{mode_note}",
+            )
+        except Exception as exc:
+            print(f"LUMEN_VOICE_ID enroll_err user={chat_id} err={exc}", flush=True)
+            await self.tg_bot.send_message(
+                chat_id,
+                f"Не вдалося обробити голосове: <code>{escape_html(str(exc)[:180])}</code>",
+            )
+
     async def _handle_tg_message(self, msg: dict[str, Any]) -> None:
         assert self.tg_bot is not None and self.brain is not None
         chat = msg.get("chat") or {}
@@ -1056,6 +1229,11 @@ class LumenServer:
                 await self.tg_bot.send_message(chat_id, reply_text, reply_markup=markup)
                 return
 
+        # Voice ID enrollment flow: intercept incoming Telegram voice/audio messages
+        if chat_id in self._voice_enroll_pending and ("voice" in msg or "audio" in msg):
+            await self._handle_voice_enroll_sample(user, chat_id, msg)
+            return
+
         async with self._get_lock(user.chat_id):
             stop_typing = asyncio.Event()
             typing_task = asyncio.create_task(self._typing_loop(chat_id, stop_typing))
@@ -1149,6 +1327,8 @@ class LumenServer:
             return self._build_books_overview(user)
         if cmd == "/study":
             return self._build_study_overview(user)
+        if cmd == "/voice":
+            return self._handle_voice_command(user, full_text), None
         if user.is_admin:
             if cmd == "/users":
                 return self._build_users_list()

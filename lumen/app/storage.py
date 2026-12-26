@@ -10,7 +10,7 @@ from datetime import datetime, timezone
 from typing import Any
 
 
-SCHEMA_VERSION = 9
+SCHEMA_VERSION = 10
 HOUSEHOLD_SCOPE = "household"
 HOUSEHOLD_CHAT_ID = "household-automation"
 SHORT_TERM_PREFIX = "short:"
@@ -445,6 +445,22 @@ class LumenStorage:
                     conn.execute("DROP TABLE token_usage")
                     conn.execute("ALTER TABLE token_usage_v9 RENAME TO token_usage")
                     print(f"LUMEN_STORAGE v9_token_usage_migrated owner={default_owner}", flush=True)
+                conn.execute("INSERT OR IGNORE INTO schema_version(version) VALUES (9)")
+                print("LUMEN_STORAGE schema_version=9", flush=True)
+
+            # v10 migration: voice_profiles table for offline speaker identification (Voice ID)
+            if current_ver < 10:
+                conn.execute(
+                    """
+                    CREATE TABLE IF NOT EXISTS voice_profiles (
+                        chat_id TEXT PRIMARY KEY,
+                        embedding_json TEXT NOT NULL,
+                        samples_count INTEGER NOT NULL DEFAULT 0,
+                        model_name TEXT NOT NULL DEFAULT '',
+                        updated_at INTEGER NOT NULL
+                    )
+                    """
+                )
                 conn.execute("INSERT OR IGNORE INTO schema_version(version) VALUES (?)", (SCHEMA_VERSION,))
                 print(f"LUMEN_STORAGE schema_version={SCHEMA_VERSION}", flush=True)
 
@@ -1606,3 +1622,83 @@ class LumenStorage:
         res = self._row_to_card(updated) if updated else {}
         res["interval_days"] = interval_days
         return res
+
+    # --- Voice ID profiles (compact L2-normalized embeddings, no raw audio) ---
+
+    def upsert_voice_profile(
+        self,
+        chat_id: str,
+        embedding: list[float],
+        samples_count: int = 1,
+        model_name: str = "",
+    ) -> dict[str, Any]:
+        cid = str(chat_id).strip()
+        if not cid or not embedding:
+            raise ValueError("chat_id and embedding required")
+        now = int(time.time())
+        emb_json = json.dumps([round(float(x), 6) for x in embedding])
+        with self._conn() as conn:
+            conn.execute(
+                """
+                INSERT INTO voice_profiles(chat_id, embedding_json, samples_count, model_name, updated_at)
+                VALUES (?, ?, ?, ?, ?)
+                ON CONFLICT(chat_id) DO UPDATE SET
+                    embedding_json = excluded.embedding_json,
+                    samples_count = excluded.samples_count,
+                    model_name = excluded.model_name,
+                    updated_at = excluded.updated_at
+                """,
+                (cid, emb_json, int(samples_count), str(model_name or ""), now),
+            )
+        return {
+            "chat_id": cid,
+            "samples_count": int(samples_count),
+            "model_name": str(model_name or ""),
+            "updated_at": now,
+        }
+
+    def get_voice_profile(self, chat_id: str) -> dict[str, Any] | None:
+        cid = str(chat_id).strip()
+        if not cid:
+            return None
+        with self._conn() as conn:
+            row = conn.execute("SELECT * FROM voice_profiles WHERE chat_id = ?", (cid,)).fetchone()
+        if not row:
+            return None
+        try:
+            emb = json.loads(str(row["embedding_json"]))
+        except Exception:
+            emb = []
+        return {
+            "chat_id": str(row["chat_id"]),
+            "embedding": emb if isinstance(emb, list) else [],
+            "samples_count": int(row["samples_count"] or 0),
+            "model_name": str(row["model_name"] or ""),
+            "updated_at": int(row["updated_at"] or 0),
+        }
+
+    def list_voice_profiles(self) -> list[dict[str, Any]]:
+        with self._conn() as conn:
+            rows = conn.execute("SELECT * FROM voice_profiles ORDER BY updated_at DESC").fetchall()
+        out: list[dict[str, Any]] = []
+        for row in rows:
+            try:
+                emb = json.loads(str(row["embedding_json"]))
+            except Exception:
+                emb = []
+            out.append({
+                "chat_id": str(row["chat_id"]),
+                "embedding": emb if isinstance(emb, list) else [],
+                "samples_count": int(row["samples_count"] or 0),
+                "model_name": str(row["model_name"] or ""),
+                "updated_at": int(row["updated_at"] or 0),
+            })
+        return out
+
+    def delete_voice_profile(self, chat_id: str) -> bool:
+        cid = str(chat_id).strip()
+        if not cid:
+            return False
+        with self._conn() as conn:
+            cur = conn.execute("DELETE FROM voice_profiles WHERE chat_id = ?", (cid,))
+            return cur.rowcount > 0
