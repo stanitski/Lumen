@@ -8,8 +8,14 @@
   "tts_voice": "Enzo",
   "proactive_enabled": true,
   "owner_display_name": "Owner",
+  "speaker_entity": "media_player.living_room_speaker",
   "announce_script": "",
-  "speaker_entity": "",
-  "pantry_todo_entity": "",
-  "health_sensors": {}
+  "shopping_list_entity": "todo.shopping_list",
+  "pantry_todo_entity": "todo.pantry",
+  "news_todo_entity": "todo.news",
+  "health_sensors": {
+    "weight": ["sensor.my_scale_weight", "kg"],
+    "daily_steps": ["sensor.my_watch_steps", "steps"],
+    "heart_rate": ["sensor.my_watch_heart_rate", "bpm"]
+  }
 }

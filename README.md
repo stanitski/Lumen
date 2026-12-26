@@ -65,7 +65,7 @@
 
 ### 2. Create Config & Secrets
 In `/addon_configs/local_lumen/` (or `/app_configs/local_lumen/`):
-- Copy [`examples/config.example.json`](examples/config.example.json) → `config.json` and adjust `language`, models, `tts_voice`, `owner_display_name`.
+- Copy [`examples/config.example.json`](examples/config.example.json) → `config.json` and adjust `language`, models, `tts_voice`, `speaker_entity`, `owner_display_name`, and optional `todo.*` / `health_sensors`. See [`docs/CONFIGURATION.md`](docs/CONFIGURATION.md) for the full reference.
 - Copy [`examples/secrets.example.json`](examples/secrets.example.json) → `secrets.json` (`chmod 600`) and fill in:
   - `gemini_api_key` (from Google AI Studio)
   - `telegram_bot_token` (from `@BotFather`)

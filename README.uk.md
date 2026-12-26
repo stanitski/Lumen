@@ -42,7 +42,7 @@
    ```
 2. Встанови **Lumen**.
 3. У `/addon_configs/local_lumen/` скопіюй:
-   - [`examples/config.example.json`](examples/config.example.json) → `config.json` (за потреби вистав `"language": "uk"`);
+   - [`examples/config.example.json`](examples/config.example.json) → `config.json` (за потреби вистав `"language": "uk"`, `speaker_entity`, `todo.*` та `health_sensors` — повний опис у [`docs/CONFIGURATION.md`](docs/CONFIGURATION.md));
    - [`examples/secrets.example.json`](examples/secrets.example.json) → `secrets.json` (`chmod 600`) і заповни ключі Gemini та Telegram-бота.
 4. Запусти аддон і перевір у логах: `LUMEN started version=3.3.0 ...`.
 5. **Повністю самодостатній голос (без зайвих сутностей):** Lumen із коробки закриває і інтелект, і голос одним API-ключем Gemini (`tts_provider: "gemini"`, голос за замовчуванням `Enzo`) — підключай [`examples/rest_commands.yaml`](examples/rest_commands.yaml) для **`POST /ask`** і **`POST /tts`** (озвучує будь-яку фразу на твою колонку й одразу рахує токени в `/tokens`).
