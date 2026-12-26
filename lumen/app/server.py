@@ -54,8 +54,8 @@ CONFIG_DIR = os.environ.get("LUMEN_CONFIG_DIR", "/config")
 DATA_DIR = os.environ.get("LUMEN_DATA_DIR", "/data")
 BOOKS_DIR = os.path.join(DATA_DIR, "books")
 TTS_MEDIA_DIR = os.environ.get("LUMEN_TTS_MEDIA_DIR", "/media/lumen_tts")
-DEFAULT_BOOK_SPEAKER = "media_player.home_kyiv_display"
-TTS_ENGINE_ID = "tts.home_assistant_cloud"
+DEFAULT_BOOK_SPEAKER = ""
+TTS_ENGINE_ID = ""
 MAX_AUTH_CARDS_PER_HOUR = 5
 PENDING_REMINDER_COOLDOWN_SEC = 6 * 3600
 CHECKIN_RETRY_SEC = 2 * 3600  # Gentle follow-up after 2h, admin alert after +2h
@@ -155,7 +155,7 @@ class LumenServer:
         self.household_allow_telethon = bool(cfg.get("household_allow_telethon", True))
         self.pantry_todo_entity = str(cfg.get("pantry_todo_entity") or "").strip()
 
-        # Seed -> runtime copy on first boot after migration from lumen_gemini
+        # Seed -> runtime copy on first boot
         _seed_runtime_file(os.path.join(CONFIG_DIR, "lumen.sqlite"), os.path.join(DATA_DIR, "lumen.sqlite"))
         _seed_runtime_file(os.path.join(CONFIG_DIR, "silpo_tokens.json"), os.path.join(DATA_DIR, "silpo_tokens.json"))
 
@@ -190,6 +190,7 @@ class LumenServer:
         self.tts_model = str(cfg.get("tts_model") or "gemini-3.8-flash-lite-tts").strip()
         self.tts_voice = str(cfg.get("tts_voice") or "Enzo").strip()
         self.announce_script = str(cfg.get("announce_script") or "").strip()
+        self.health_sensors = cfg.get("health_sensors") if isinstance(cfg.get("health_sensors"), dict) else {}
 
     def _get_lock(self, chat_id: str) -> asyncio.Lock:
         lock = self._user_locks.get(chat_id)
@@ -200,7 +201,12 @@ class LumenServer:
 
     async def on_startup(self, app: web.Application) -> None:
         self.session = aiohttp.ClientSession()
-        self.ha = HaClient(self.sup_token, self.session, announce_script=self.announce_script)
+        self.ha = HaClient(
+            self.sup_token,
+            self.session,
+            announce_script=self.announce_script,
+            health_sensors=self.health_sensors,
+        )
         if self.telegram_bot_token:
             self.tg_bot = TelegramBotClient(self.telegram_bot_token, self.session)
         if self.tg_api_id and self.tg_api_hash:
@@ -373,7 +379,7 @@ class LumenServer:
         text = str(payload.get("text") or "").strip()
         if not text:
             return web.json_response({"ok": False, "error": "empty_text"}, status=400)
-        speak_via_speaker = bool(payload.get("speak_via_speaker", payload.get("speak_via_talk2", False)))
+        speak_via_speaker = bool(payload.get("speak_via_speaker", False))
         req_chat_id = str(payload.get("chat_id") or "").strip()
         user = self.users.get(req_chat_id) if req_chat_id else self.users.get(HOUSEHOLD_CHAT_ID)
         if user is None or not user.is_approved:

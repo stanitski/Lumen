@@ -13,25 +13,7 @@ import aiohttp
 from .users import UserProfile
 
 
-HEALTH_SENSORS = {
-    "weight": ("sensor.home_weight", "g"),
-    "body_fat": ("sensor.home_body_fat", "%"),
-    "daily_steps": ("sensor.home_daily_steps", "steps"),
-    "daily_distance": ("sensor.home_daily_distance", "m"),
-    "active_calories_burned": ("sensor.home_active_calories_burned", "kcal"),
-    "total_calories_burned": ("sensor.home_total_calories_burned", "kcal"),
-    "body_water_mass": ("sensor.home_body_water_mass", "g"),
-    "bone_mass": ("sensor.home_bone_mass", "g"),
-    "lean_body_mass": ("sensor.home_lean_body_mass", "g"),
-    "height": ("sensor.home_height", "m"),
-    "basal_metabolic_rate": ("sensor.home_basal_metabolic_rate", "kcal/day"),
-    "heart_rate": ("sensor.home_heart_rate", "bpm"),
-    "resting_heart_rate": ("sensor.home_resting_heart_rate", "bpm"),
-    "heart_rate_variability": ("sensor.home_heart_rate_variability", "ms"),
-    "watch_daily_steps": ("sensor.galaxy_watch7_fdgv_daily_steps", "steps"),
-    "watch_daily_distance": ("sensor.galaxy_watch7_fdgv_daily_distance", "m"),
-    "watch_daily_calories": ("sensor.galaxy_watch7_fdgv_daily_calories", "cal"),
-}
+HEALTH_SENSORS: dict[str, tuple[str, str]] = {}
 
 READABLE_DOMAINS = {
     "sensor", "binary_sensor", "calendar", "weather", "climate",
@@ -98,10 +80,25 @@ def _is_user_entity_allowed(eid: str, area: str | None, user: UserProfile | None
 
 
 class HaClient:
-    def __init__(self, token: str, session: aiohttp.ClientSession, announce_script: str = "") -> None:
+    def __init__(
+        self,
+        token: str,
+        session: aiohttp.ClientSession,
+        announce_script: str = "",
+        health_sensors: dict[str, Any] | None = None,
+    ) -> None:
         self.token = token
         self.session = session
         self.announce_script = str(announce_script or "").strip()
+        parsed_hs: dict[str, tuple[str, str]] = {}
+        if isinstance(health_sensors, dict):
+            for k, v in health_sensors.items():
+                if isinstance(v, (list, tuple)) and len(v) >= 1:
+                    parsed_hs[str(k)] = (str(v[0]), str(v[1]) if len(v) > 1 else "")
+                elif isinstance(v, str) and v.strip():
+                    parsed_hs[str(k)] = (v.strip(), "")
+        self.health_sensors: dict[str, tuple[str, str]] = parsed_hs or dict(HEALTH_SENSORS)
+        self.always_allowed_read: set[str] = {eid for eid, _ in self.health_sensors.values()}
         self.base_url = "http://supervisor/core/api"
         self.ws_url = "ws://supervisor/core/websocket"
         self._meta_cache: dict[str, Any] = {"at": 0.0, "exposed": set(), "entity_area": {}}
@@ -260,7 +257,7 @@ class HaClient:
     async def get_health_snapshot(self) -> dict[str, Any]:
         states = await self.get_states_map()
         metrics: dict[str, Any] = {}
-        for key, (eid, expected_unit) in HEALTH_SENSORS.items():
+        for key, (eid, expected_unit) in self.health_sensors.items():
             s = states.get(eid)
             if not s:
                 metrics[key] = {"status": "missing", "value": None}
@@ -293,7 +290,7 @@ class HaClient:
     def _is_readable(self, eid: str, exposed: set[str]) -> bool:
         if _is_denied(eid):
             return False
-        if eid in exposed or eid in ALWAYS_ALLOWED_READ:
+        if eid in exposed or eid in self.always_allowed_read:
             return True
         dom = eid.split(".", 1)[0]
         return dom in READABLE_DOMAINS

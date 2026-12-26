@@ -10,5 +10,6 @@
   "owner_display_name": "Owner",
   "announce_script": "",
   "book_speaker_entity": "",
-  "pantry_todo_entity": ""
+  "pantry_todo_entity": "",
+  "health_sensors": {}
 }
