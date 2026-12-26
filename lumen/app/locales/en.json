@@ -58,7 +58,7 @@
   "book.btn_delete": "🗑 Delete",
   "book.btn_back_list": "◀️ Back to library",
   "book.empty": "The shared library is empty. Just send me an <b>.epub</b>, <b>.fb2</b>, or <b>.txt</b> file and I can read it aloud!",
-  "book.header": "<b>Shared library (each listener has their own bookmark):</b>",
+  "book.header": "<b>Shared library:</b>",
 
   "cmd.reset_done": "Cleared your chat history ({count} messages). Long-term memory is kept.",
   "cmd.memory_home": "<b>Shared home memory:</b>",
