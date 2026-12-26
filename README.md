@@ -101,8 +101,11 @@ Import any blueprint from [`blueprints/automation/lumen/`](blueprints/automation
 - `camera_motion_alert.yaml`
 
 ### 5. (Optional) Custom Wake Word: "Hey Lumen"
-A pre-trained `microWakeWord` v2 model for **Home Assistant Voice PE** is included in [`wake_words/`](wake_words/)!
-Add this to your Voice PE ESPHome YAML, flash over Wi-Fi (OTA), and select **Hey Lumen** in Home Assistant:
+A pre-trained `microWakeWord` v2 model for **Home Assistant Voice PE** is included in [`wake_words/`](wake_words/) — **and ready-to-flash generic firmware binaries (no Wi-Fi/secrets, no compiling needed!) are attached to the [latest GitHub Release](https://github.com/stanitski/Lumen/releases/latest):**
+- `home-assistant-voice-lumen.factory.bin` *(for first-time USB-C flashing via Chrome/ESP Web Tools or `esptool`)*
+- `home-assistant-voice-lumen.ota.bin` *(for wireless OTA flashing)*
+
+Or, if you manage your Voice PE inside ESPHome Builder, just add this to its YAML and flash over Wi-Fi (OTA):
 ```yaml
 micro_wake_word:
   models:

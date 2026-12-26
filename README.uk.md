@@ -57,7 +57,7 @@
    - *Для розпізнавання по голосу (Voice ID) вистав `"voice_id_enabled": true`, напиши `/voice enroll` у Telegram і скажи 3 короткі фрази прямо в Voice PE (детальніше в [`docs/CONFIGURATION.md`](docs/CONFIGURATION.md)).*
 6. За бажанням імпортуй готові шаблони з [`blueprints/automation/lumen/`](blueprints/automation/lumen/) (див. повну схему новин у [`docs/NEWS_PIPELINE.md`](docs/NEWS_PIPELINE.md)) та голосову інтеграцію `custom_components/lumen_conversation/`.
 
-7. **Власне слово пробудження «Hey Lumen» (опціонально):** готова модель `microWakeWord` v2 для **Home Assistant Voice PE** лежить у [`wake_words/`](wake_words/) — просто додай `https://raw.githubusercontent.com/stanitski/Lumen/main/wake_words/hey_lumen.json` у секцію `micro_wake_word:` свого ESPHome YAML і проший по Wi-Fi. *(Порада для HA Green / Pi 4 ГБ RAM: якщо впаде по пам'яті з `cc1plus Killed`, додай `compile_process_limit: 1` у `esphome:` або збери з ПК за ~4 хв; повторні перезбірки займають ~45 с.)*
+7. **Власне слово пробудження «Hey Lumen» (опціонально):** готова модель `microWakeWord` v2 для **Home Assistant Voice PE** лежить у [`wake_words/`](wake_words/), а **готові універсальні бінарники без жодних секретів** (щоб не компілювати самому!) прикріплені до [останнього релізу на GitHub](https://github.com/stanitski/Lumen/releases/latest): `home-assistant-voice-lumen.factory.bin` (USB-C) та `home-assistant-voice-lumen.ota.bin` (OTA). Або просто додай `https://raw.githubusercontent.com/stanitski/Lumen/main/wake_words/hey_lumen.json` у секцію `micro_wake_word:` свого ESPHome YAML. *(Порада для HA Green / Pi 4 ГБ RAM: якщо впаде по пам'яті з `cc1plus Killed`, додай `compile_process_limit: 1` у `esphome:` або збери з ПК за ~4 хв; повторні перезбірки займають ~45 с.)*
 
 ---
 
