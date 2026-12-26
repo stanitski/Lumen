@@ -1,0 +1,48 @@
+blueprint:
+  name: Lumen — RSS News Filter
+  description: Filters RSS feed items using your own preferences right inside the automation via POST /ask (JSON mode).
+  domain: automation
+  input:
+    feed_entities:
+      name: Feedreader entities
+      selector:
+        entity:
+          domain: event
+          multiple: true
+    preferences_prompt:
+      name: News filtering rules
+      default: >
+        You are a news filter. Classify the article and return strict JSON:
+        {"status": "keep" | "skip", "reason": "short reason", "summary": "1 concise sentence if keep"}.
+        Keep: major science, tech, smart home, energy, and local civic updates.
+        Skip: celebrity gossip, clickbait, sports scores, horoscopes, and ads.
+      selector:
+        text:
+          multiline: true
+    notify_service:
+      name: Notification action (e.g. notify.mobile_app_phone)
+      default: notify.notify
+      selector:
+        text: {}
+
+trigger:
+  - platform: state
+    entity_id: !input feed_entities
+
+action:
+  - action: rest_command.lumen_ask
+    data:
+      task_name: news_filter
+      response_format: json
+      system_prompt: !input preferences_prompt
+      prompt: >
+        Title: {{ trigger.to_state.attributes.title | default('') }}
+        Description: {{ trigger.to_state.attributes.description | default('') }}
+        Link: {{ trigger.to_state.attributes.link | default('') }}
+    response_variable: lumen_reply
+  - condition: template
+    value_template: "{{ lumen_reply.content.ok and lumen_reply.content.data.status == 'keep' }}"
+  - action: !input notify_service
+    data:
+      title: "{{ trigger.to_state.attributes.title | default('News') }}"
+      message: "{{ lumen_reply.content.data.summary | default(trigger.to_state.attributes.link | default('')) }}"

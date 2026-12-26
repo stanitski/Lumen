@@ -1,0 +1,38 @@
+blueprint:
+  name: Lumen — Welcome Home Greeting
+  description: Generates a personalized welcome-home greeting via Lumen's POST /ask endpoint.
+  domain: automation
+  input:
+    presence_entity:
+      name: Presence / person entity
+      selector:
+        entity: {}
+    tts_script:
+      name: Speech script (receives `message`)
+      selector:
+        entity:
+          domain: script
+    prompt:
+      name: Greeting prompt
+      default: >
+        Welcome me back home warmly in one short sentence without markdown.
+      selector:
+        text:
+          multiline: true
+
+trigger:
+  - platform: state
+    entity_id: !input presence_entity
+    from: "not_home"
+    to: "home"
+
+action:
+  - action: rest_command.lumen_ask
+    data:
+      task_name: arrive
+      response_format: text
+      prompt: !input prompt
+    response_variable: lumen_reply
+  - action: !input tts_script
+    data:
+      message: "{{ lumen_reply.content.data }}"

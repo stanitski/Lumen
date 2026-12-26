@@ -1,0 +1,14 @@
+{
+  "config": {
+    "step": {
+      "user": {
+        "title": "Lumen Conversation",
+        "description": "Підключення локального аддона Lumen як розмовного агента Assist.",
+        "data": {
+          "url": "URL ендпоінта /conversation",
+          "speak_via_talk2": "Озвучувати відповіді через колонки (Talk-2)"
+        }
+      }
+    }
+  }
+}

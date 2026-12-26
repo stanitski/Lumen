@@ -1,0 +1,57 @@
+blueprint:
+  name: Lumen — Calendar Events Summary
+  description: Summarizes upcoming calendar events via Lumen's lightweight POST /ask endpoint (flash-lite).
+  domain: automation
+  input:
+    calendar_entities:
+      name: Calendars
+      selector:
+        entity:
+          domain: calendar
+          multiple: true
+    trigger_time:
+      name: Trigger time
+      default: "08:05:00"
+      selector:
+        time: {}
+    tts_script:
+      name: Speech/notification script (receives `message`)
+      selector:
+        entity:
+          domain: script
+    prompt:
+      name: Custom prompt
+      default: >
+        Summarize these calendar events concisely in plain text without greetings or markdown. If there are no events, simply say nothing is scheduled soon.
+      selector:
+        text:
+          multiline: true
+
+trigger:
+  - platform: time
+    at: !input trigger_time
+
+action:
+  - action: calendar.get_events
+    target:
+      entity_id: !input calendar_entities
+    data:
+      duration:
+        hours: 24
+    response_variable: cal
+  - action: rest_command.lumen_ask
+    data:
+      task_name: calendar
+      response_format: text
+      prompt: >
+        {{ prompt_prefix }}
+        Events:
+        {% for c, d in cal.items() %}{% for e in d.events %}- {{ e.start }}: {{ e.summary }}
+        {% endfor %}{% endfor %}
+    response_variable: lumen_reply
+  - action: !input tts_script
+    data:
+      message: "{{ lumen_reply.content.data }}"
+
+variables:
+  prompt_prefix: !input prompt

@@ -1,0 +1,14 @@
+name: Lumen
+version: "3.3.0"
+slug: lumen
+description: Household AI assistant (Direct Telegram Bot + News + Home Assistant + Cameras + Charts + Image Gen + Read-only Telethon + Silpo MCP) powered by Gemini API
+homeassistant_api: true
+arch: [aarch64]
+startup: application
+boot: auto
+init: false
+map:
+  - type: app_config
+    read_only: true
+  - type: media
+    read_only: false

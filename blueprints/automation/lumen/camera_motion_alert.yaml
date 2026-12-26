@@ -1,0 +1,36 @@
+blueprint:
+  name: Lumen — Smart Camera Motion Alert
+  description: Sends a camera motion trigger to Lumen for flash-lite analysis against household memory (returns SILENT for routine/pets).
+  domain: automation
+  input:
+    motion_sensor:
+      name: Motion / person binary sensor
+      selector:
+        entity:
+          domain: binary_sensor
+    camera_entity:
+      name: Camera entity
+      selector:
+        entity:
+          domain: camera
+    topic:
+      name: Topic label
+      default: motion
+      selector:
+        text: {}
+
+trigger:
+  - platform: state
+    entity_id: !input motion_sensor
+    to: "on"
+
+action:
+  - event: lux_notify
+    event_data:
+      topic: !input topic
+      message: "Motion detected on {{ camera_id }}"
+      data:
+        camera: !input camera_entity
+
+variables:
+  camera_id: !input camera_entity

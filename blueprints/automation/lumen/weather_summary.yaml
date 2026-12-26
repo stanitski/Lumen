@@ -1,0 +1,55 @@
+blueprint:
+  name: Lumen — Morning Weather Summary
+  description: Generates a concise spoken weather forecast via Lumen's lightweight POST /ask endpoint (flash-lite).
+  domain: automation
+  input:
+    weather_entity:
+      name: Weather entity
+      selector:
+        entity:
+          domain: weather
+    trigger_time:
+      name: Daily trigger time
+      default: "08:00:00"
+      selector:
+        time: {}
+    tts_script:
+      name: Speech/notification script (receives `message`)
+      selector:
+        entity:
+          domain: script
+    prompt:
+      name: Custom prompt
+      default: >
+        Write one short friendly sentence in plain text (no markdown, spell out numbers) describing today's and tomorrow's weather based on the provided forecast.
+      selector:
+        text:
+          multiline: true
+
+trigger:
+  - platform: time
+    at: !input trigger_time
+
+action:
+  - action: weather.get_forecasts
+    target:
+      entity_id: !input weather_entity
+    data:
+      type: daily
+    response_variable: fc
+  - action: rest_command.lumen_ask
+    data:
+      task_name: weather
+      response_format: text
+      prompt: >
+        {{ prompt_prefix }}
+        Today: {{ fc[weather_id].forecast[0].condition }}, {{ fc[weather_id].forecast[0].temperature | round(0) | int }} degrees.
+        Tomorrow: {{ fc[weather_id].forecast[1].condition }}, {{ fc[weather_id].forecast[1].temperature | round(0) | int }} degrees.
+    response_variable: lumen_reply
+  - action: !input tts_script
+    data:
+      message: "{{ lumen_reply.content.data }}"
+
+variables:
+  weather_id: !input weather_entity
+  prompt_prefix: !input prompt

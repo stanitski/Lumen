@@ -1,0 +1,31 @@
+rest_command:
+  lumen_ask:
+    url: http://local-lumen:8010/ask
+    method: POST
+    timeout: 30
+    content_type: application/json
+    payload: |
+      {
+        "task_name": {{ task_name | default('', true) | tojson }},
+        "response_format": {{ response_format | default('text', true) | tojson }},
+        "system_prompt": {{ system_prompt | default('', true) | tojson }},
+        "prompt": {{ prompt | default('', true) | tojson }}
+      }
+
+  lumen_connector:
+    url: http://local-lumen:8010/connector
+    method: POST
+    timeout: 30
+    content_type: application/json
+    payload: |
+      {
+        "source": {{ source | default('home_assistant', true) | tojson }},
+        "event_type": {{ event_type | default('text', true) | tojson }},
+        "reply": {
+          "target": {{ reply_to | default('home-assistant', true) | tojson }}
+        },
+        "text": {{ text | default('', true) | tojson }},
+        "command": {{ command | default('', true) | string | tojson }},
+        "args": {{ args | default('', true) | string | tojson }},
+        "data": {{ event_data | default({}, true) | tojson }}
+      }

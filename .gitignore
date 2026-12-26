@@ -1,0 +1,16 @@
+__pycache__/
+*.py[cod]
+*.sqlite
+*.sqlite-*
+*.sqlite.bak-*
+*.session
+secrets.json
+silpo_auth.json
+silpo_tokens.json
+config.json
+.env
+.venv/
+.vscode/
+.DS_Store
+Thumbs.db
+media/

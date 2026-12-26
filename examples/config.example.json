@@ -1,0 +1,12 @@
+{
+  "language": "en",
+  "chat_model": "gemini-3.8-flash",
+  "news_model": "gemini-3.5-flash-lite",
+  "image_model": "gemini-2.5-flash-image",
+  "tts_provider": "gemini",
+  "tts_model": "gemini-3.8-flash-lite-tts",
+  "tts_voice": "Enzo",
+  "proactive_enabled": true,
+  "owner_display_name": "Owner",
+  "pantry_todo_entity": ""
+}
