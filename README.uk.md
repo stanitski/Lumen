@@ -49,6 +49,8 @@
    - *Якщо хочеш використовувати власний/безкоштовний TTS у Home Assistant (наприклад, `tts.piper` або інший `tts.*`), просто вкажи свій скрипт у `"announce_script"` в `config.json`.*
 6. За бажанням імпортуй готові шаблони з [`blueprints/automation/lumen/`](blueprints/automation/lumen/) (див. повну схему новин у [`docs/NEWS_PIPELINE.md`](docs/NEWS_PIPELINE.md)) та голосову інтеграцію `custom_components/lumen_conversation/`.
 
+7. **Власне слово пробудження «Hey Lumen» (опціонально):** готова модель `microWakeWord` v2 для **Home Assistant Voice PE** лежить у [`wake_words/`](wake_words/) — просто додай `https://raw.githubusercontent.com/stanitski/Lumen/main/wake_words/hey_lumen.json` у секцію `micro_wake_word:` свого ESPHome YAML і проший по Wi-Fi.
+
 ---
 
 ## Підтримати проєкт

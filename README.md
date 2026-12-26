@@ -91,6 +91,16 @@ Import any blueprint from [`blueprints/automation/lumen/`](blueprints/automation
 - `news_filter.yaml` *(edit your news preferences directly in the HA UI! See [`docs/NEWS_PIPELINE.md`](docs/NEWS_PIPELINE.md) for the full RSS → filter → morning TTS diagram.)*
 - `camera_motion_alert.yaml`
 
+### 5. (Optional) Custom Wake Word: "Hey Lumen"
+A pre-trained `microWakeWord` v2 model for **Home Assistant Voice PE** is included in [`wake_words/`](wake_words/)!
+Add this to your Voice PE ESPHome YAML, flash over Wi-Fi (OTA), and select **Hey Lumen** in Home Assistant:
+```yaml
+micro_wake_word:
+  models:
+    - model: https://raw.githubusercontent.com/stanitski/Lumen/main/wake_words/hey_lumen.json
+      id: hey_lumen
+```
+
 ---
 
 ## Architecture Overview
