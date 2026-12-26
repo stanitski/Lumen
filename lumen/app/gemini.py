@@ -1439,6 +1439,7 @@ class GeminiBrain:
         attachment: tuple[str, bytes] | None = None,
         now_ts: int | None = None,
         deep_thinking: bool = False,
+        voice_mode: bool = False,
     ) -> ChatResult:
         current_ts = int(time.time()) if now_ts is None else int(now_ts)
         tz = user.zoneinfo()
@@ -1471,7 +1472,13 @@ class GeminiBrain:
             if attachment else ""
         )
         if prompt_text:
-            current_parts.append({"text": f"[{format_local_ts(current_ts, tz)}] {prompt_text}"})
+            api_prompt = prompt_text
+            if voice_mode:
+                api_prompt += (
+                    "\n\n(Голосовий режим: відповідай дуже стисло — 1–2 природні речення для озвучки, "
+                    "без списків, таблиць і зайвих деталей.)"
+                )
+            current_parts.append({"text": f"[{format_local_ts(current_ts, tz)}] {api_prompt}"})
 
         contents.append({"role": "user", "parts": current_parts})
 

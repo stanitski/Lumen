@@ -24,6 +24,7 @@ DEFAULT_MODEL_URL = (
 DEFAULT_MODEL_DIR = "/data/voice_models"
 SAMPLE_RATE = 16000
 MIN_AUDIO_SEC = 0.6
+MAX_AUDIO_SEC = 3.5
 
 
 @dataclass
@@ -85,6 +86,8 @@ def decode_audio_to_f32_pcm(audio_bytes: bytes, input_ext: str = "") -> tuple[li
         "error",
         "-i",
         "pipe:0",
+        "-t",
+        str(MAX_AUDIO_SEC),
         "-f",
         "f32le",
         "-ac",
@@ -111,7 +114,7 @@ class VoiceIdEngine:
         model_dir: str = DEFAULT_MODEL_DIR,
         model_url: str = DEFAULT_MODEL_URL,
         model_name: str = DEFAULT_MODEL_NAME,
-        num_threads: int = 2,
+        num_threads: int = 4,
     ) -> None:
         self.model_dir = Path(model_dir)
         self.model_url = model_url

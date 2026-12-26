@@ -636,7 +636,7 @@ class LumenServer:
         tts_ms = 0
         async with self._get_lock(user.chat_id):
             try:
-                res = await self.brain.chat(user, text)
+                res = await self.brain.chat(user, text, voice_mode=speak_via_speaker)
                 llm_ms = int((time.monotonic() - t_conv_start) * 1000)
                 answer = res.text
                 already_announced = bool(res.announced_to_telegram)
