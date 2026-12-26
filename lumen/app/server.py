@@ -198,6 +198,7 @@ class LumenServer:
         except Exception:
             self.voice_id_threshold = 0.60
         self.voice_id_log_only = bool(cfg.get("voice_id_log_only", True))
+        self.voice_mirror_to_telegram = bool(cfg.get("voice_mirror_to_telegram", True))
         self.voice_id_engine = VoiceIdEngine(model_dir=os.path.join(DATA_DIR, "voice_models"))
         self._voice_enroll_pending: dict[str, list[list[float]]] = {}
         self._active_mic_enroll_chat_id: str = ""
@@ -663,6 +664,19 @@ class LumenServer:
 
         clean_speech = strip_markdown_for_tts(answer)
         print(f"LUMEN_CONV replied user={user.chat_id} len={len(answer)} speaker={spoken_via_speaker}", flush=True)
+        if (
+            self.voice_mirror_to_telegram
+            and self.tg_bot is not None
+            and user.chat_id != HOUSEHOLD_CHAT_ID
+            and not already_announced
+            and answer
+        ):
+            try:
+                mirror_html = f"🎙 <i>{escape_html(text)}</i>\n\n{markdown_to_telegram_html(answer)}"
+                await self.tg_bot.send_message(user.chat_id, mirror_html)
+                print(f"LUMEN_VOICE_ID mirrored_to_tg user={user.chat_id} len={len(answer)}", flush=True)
+            except Exception as exc:
+                print(f"LUMEN_VOICE_ID mirror_tg_err user={user.chat_id} err={exc}", flush=True)
         return web.json_response({
             "ok": True,
             "speech": clean_speech,
