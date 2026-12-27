@@ -186,6 +186,7 @@ class LumenServer:
         self._book_tasks: dict[str, asyncio.Task[Any]] = {}
         self._book_stop_events: dict[str, asyncio.Event] = {}
         self.speaker_entity = str(cfg.get("speaker_entity") or DEFAULT_SPEAKER).strip()
+        self.speaker_group_entity = str(cfg.get("speaker_group_entity") or "").strip()
         self.book_tts_engine = str(cfg.get("book_tts_engine") or TTS_ENGINE_ID).strip()
         self.tts_provider = str(cfg.get("tts_provider") or "gemini").strip().lower()
         self.tts_model = str(cfg.get("tts_model") or "gemini-3.8-flash-lite-tts").strip()
@@ -332,34 +333,43 @@ class LumenServer:
             print(f"LUMEN_NEWS error={exc}", flush=True)
             return web.json_response({"status": "retry", "reason_code": "gemini_error"})
 
-    async def _snapshot_speaker_media(self, speaker: str) -> tuple[str, str] | None:
-        """Capture currently playing stream on speaker so we can resume it after TTS."""
-        if not self.ha or not speaker:
+    async def _snapshot_speaker_media(self, speaker: str) -> tuple[str, str, str] | None:
+        """Capture currently playing stream on speaker (or its group) so we can resume it after TTS."""
+        if not self.ha:
             return None
-        try:
-            st, attrs = await self.ha.get_entity_attrs(speaker)
-            if st not in ("playing", "buffering"):
-                return None
-            cid = str(attrs.get("media_content_id") or "").strip()
-            if not cid or "lumen_tts" in cid:
-                return None
-            ctype = str(attrs.get("media_content_type") or "audio/mp3").strip()
-            print(f"LUMEN_TTS media_saved speaker={speaker} type={ctype} id={cid[:100]}", flush=True)
-            return cid, ctype
-        except Exception as exc:
-            print(f"LUMEN_TTS media_save_err speaker={speaker} err={exc}", flush=True)
-            return None
+        candidates: list[str] = []
+        if self.speaker_group_entity:
+            candidates.append(self.speaker_group_entity)
+        if speaker and speaker not in candidates:
+            candidates.append(speaker)
+        for target in candidates:
+            try:
+                st, attrs = await self.ha.get_entity_attrs(target)
+                if st not in ("playing", "buffering"):
+                    continue
+                cid = str(attrs.get("media_content_id") or "").strip()
+                if not cid or "lumen_tts" in cid:
+                    continue
+                ctype = str(attrs.get("media_content_type") or "audio/mp3").strip()
+                print(f"LUMEN_TTS media_saved target={target} type={ctype} id={cid[:100]}", flush=True)
+                return target, cid, ctype
+            except Exception as exc:
+                print(f"LUMEN_TTS media_save_err target={target} err={exc}", flush=True)
+        return None
 
-    async def _restore_speaker_media(self, speaker: str, saved: tuple[str, str] | None) -> None:
-        """Resume previously playing radio/audio stream after TTS completes."""
-        if not self.ha or not speaker or not saved:
+    async def _restore_speaker_media(self, speaker: str, saved: tuple[str, str, str] | None) -> None:
+        """Resume previously playing radio/audio stream on the original entity/group after TTS completes."""
+        if not self.ha or not saved:
             return
-        cid, ctype = saved
+        target, cid, ctype = saved
+        target = target or speaker
+        if not target:
+            return
         try:
-            await self.ha.play_media_url(speaker, cid, media_type=ctype)
-            print(f"LUMEN_TTS media_restored speaker={speaker} id={cid[:100]}", flush=True)
+            await self.ha.play_media_url(target, cid, media_type=ctype)
+            print(f"LUMEN_TTS media_restored target={target} id={cid[:100]}", flush=True)
         except Exception as exc:
-            print(f"LUMEN_TTS media_restore_err speaker={speaker} err={exc}", flush=True)
+            print(f"LUMEN_TTS media_restore_err target={target} err={exc}", flush=True)
 
     async def handle_tts(self, request: web.Request) -> web.Response:
         """Self-contained TTS endpoint for HA automations (Gemini TTS -> 48k MP3 -> optional speaker playback).
