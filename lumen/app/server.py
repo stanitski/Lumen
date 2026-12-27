@@ -1535,13 +1535,40 @@ class LumenServer:
         ch_txt = f" | {escape_html(ch['title'][:40])}" if ch and ch.get("title") else ""
         return f"{pct}% (~{cur_min}/{tot_min} {t('book.progress_min', lang or self.language)}){ch_txt}"
 
-    def _book_controls_kb(self, user: UserProfile, book_id: int, include_delete: bool = False) -> dict[str, Any]:
+    def _book_next_chapter_num(self, book: dict[str, Any] | None) -> int:
+        if not book:
+            return 1
+        chapters = book.get("chapters") or []
+        cur = max(0, int(book.get("current_offset") or 0))
+        for i, ch in enumerate(chapters):
+            start = int(ch.get("start") or 0)
+            end = int(ch.get("end") or 0)
+            if end > start and start <= cur < end:
+                return i + 1
+            if cur < start:
+                return i + 1
+        return max(1, len(chapters)) if chapters else 1
+
+    def _book_controls_kb(
+        self,
+        user: UserProfile,
+        book_id: int,
+        include_delete: bool = False,
+        chapter_num: int | None = None,
+    ) -> dict[str, Any]:
         lang = self._user_lang(user)
+        if chapter_num is None:
+            try:
+                viewer_id = self._effective_book_owner_id(user)
+                book = self.storage.get_book(book_id, viewer_id=viewer_id)
+                chapter_num = self._book_next_chapter_num(book)
+            except Exception:
+                chapter_num = 1
         rows: list[list[dict[str, str]]] = []
         play_row: list[dict[str, str]] = []
         if user.has_cap("ha_announce") or user.is_system:
-            play_row.append({"text": t("book.btn_speaker", lang), "callback_data": f"lumen_book:speaker:{book_id}"})
-        play_row.append({"text": t("book.btn_telegram", lang), "callback_data": f"lumen_book:telegram:{book_id}"})
+            play_row.append({"text": t("book.btn_speaker", lang, chapter=chapter_num), "callback_data": f"lumen_book:speaker:{book_id}"})
+        play_row.append({"text": t("book.btn_telegram", lang, chapter=chapter_num), "callback_data": f"lumen_book:telegram:{book_id}"})
         rows.append(play_row)
         util_row: list[dict[str, str]] = [{"text": t("book.btn_stop", lang), "callback_data": f"lumen_book:stop:{book_id}"}]
         if include_delete:
@@ -1557,7 +1584,12 @@ class LumenServer:
             f"{self._book_progress_line(book, lang=lang)}"
         )
         can_del = user.is_admin or str(book.get("owner_chat_id") or book["chat_id"]) == user.chat_id
-        kb = self._book_controls_kb(user, int(book["id"]), include_delete=can_del)
+        kb = self._book_controls_kb(
+            user,
+            int(book["id"]),
+            include_delete=can_del,
+            chapter_num=self._book_next_chapter_num(book),
+        )
         kb["inline_keyboard"].append([{"text": t("book.btn_back_list", lang), "callback_data": "lumen_book:list"}])
         return text, kb
 
@@ -2167,20 +2199,22 @@ class LumenServer:
             return
 
         if action == "speaker":
+            ch_num = self._book_next_chapter_num(book)
             res = await self._start_book_session(user, chat_id, book, "speaker", DEFAULT_SESSION_MINUTES)
             if not res.get("ok"):
                 await self.tg_bot.answer_callback_query(cb_id, str(res.get("error") or "Помилка")[:180])
                 return
             await self.tg_bot.answer_callback_query(cb_id, "Запускаю на колонці")
-            await self.tg_bot.send_message(chat_id, f"🔊 Читаю <b>{escape_html(book['title'])}</b> на колонці (1 глава).")
+            await self.tg_bot.send_message(chat_id, f"🔊 Читаю <b>{escape_html(book['title'])}</b> на колонці (глава {ch_num}).")
             return
         if action == "telegram":
+            ch_num = self._book_next_chapter_num(book)
             res = await self._start_book_session(user, chat_id, book, "telegram", DEFAULT_SESSION_MINUTES)
             if not res.get("ok"):
                 await self.tg_bot.answer_callback_query(cb_id, str(res.get("error") or "Помилка")[:180])
                 return
             await self.tg_bot.answer_callback_query(cb_id, "Готую MP3...")
-            await self.tg_bot.send_message(chat_id, f"🎧 Генерую MP3 для <b>{escape_html(book['title'])}</b> (1 глава). За хвилину пришлю!")
+            await self.tg_bot.send_message(chat_id, f"🎧 Генерую MP3 для <b>{escape_html(book['title'])}</b> (глава {ch_num}). За хвилину пришлю!")
             return
         if action == "stop":
             stopped_s = await self._stop_book_session("speaker", stop_speaker=True)
