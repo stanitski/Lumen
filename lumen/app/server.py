@@ -332,6 +332,35 @@ class LumenServer:
             print(f"LUMEN_NEWS error={exc}", flush=True)
             return web.json_response({"status": "retry", "reason_code": "gemini_error"})
 
+    async def _snapshot_speaker_media(self, speaker: str) -> tuple[str, str] | None:
+        """Capture currently playing stream on speaker so we can resume it after TTS."""
+        if not self.ha or not speaker:
+            return None
+        try:
+            st, attrs = await self.ha.get_entity_attrs(speaker)
+            if st not in ("playing", "buffering"):
+                return None
+            cid = str(attrs.get("media_content_id") or "").strip()
+            if not cid or "lumen_tts" in cid:
+                return None
+            ctype = str(attrs.get("media_content_type") or "audio/mp3").strip()
+            print(f"LUMEN_TTS media_saved speaker={speaker} type={ctype} id={cid[:100]}", flush=True)
+            return cid, ctype
+        except Exception as exc:
+            print(f"LUMEN_TTS media_save_err speaker={speaker} err={exc}", flush=True)
+            return None
+
+    async def _restore_speaker_media(self, speaker: str, saved: tuple[str, str] | None) -> None:
+        """Resume previously playing radio/audio stream after TTS completes."""
+        if not self.ha or not speaker or not saved:
+            return
+        cid, ctype = saved
+        try:
+            await self.ha.play_media_url(speaker, cid, media_type=ctype)
+            print(f"LUMEN_TTS media_restored speaker={speaker} id={cid[:100]}", flush=True)
+        except Exception as exc:
+            print(f"LUMEN_TTS media_restore_err speaker={speaker} err={exc}", flush=True)
+
     async def handle_tts(self, request: web.Request) -> web.Response:
         """Self-contained TTS endpoint for HA automations (Gemini TTS -> 48k MP3 -> optional speaker playback).
         Accepts JSON: {text, speaker?, voice?, style_hint?, play?}
@@ -361,6 +390,7 @@ class LumenServer:
             finally:
                 self.tts_voice = orig_voice
             if play_now:
+                prev_media = await self._snapshot_speaker_media(speaker)
                 prev_vol = await self._apply_speaker_tts_volume()
                 try:
                     await self.ha.play_media_url(speaker, media_id, media_type=media_type)
@@ -379,6 +409,7 @@ class LumenServer:
                                 break
                 finally:
                     await self._restore_speaker_volume(prev_vol)
+                    await self._restore_speaker_media(speaker, prev_media)
             print(f"LUMEN_TTS_API voice={voice} speaker={speaker or 'none'} play={play_now} len={len(text)}", flush=True)
             return web.json_response({
                 "ok": True,
@@ -649,13 +680,14 @@ class LumenServer:
                             clean_for_tts = strip_markdown_for_tts(answer)
                             media_id, media_type = await self._synthesize_to_media_source(clean_for_tts)
                             tts_ms = int((time.monotonic() - t_tts_start) * 1000)
+                            prev_media = await self._snapshot_speaker_media(self.speaker_entity)
                             prev_vol = await self._apply_speaker_tts_volume()
                             try:
                                 await self.ha.play_media_url(self.speaker_entity, media_id, media_type=media_type)
                                 spoken_via_speaker = True
                                 print(f"LUMEN_TTS voice={self.tts_voice} target=conversation chars={len(clean_for_tts)} synth_ms={tts_ms}", flush=True)
-                                if prev_vol is not None:
-                                    # Wait briefly for playback to complete before restoring previous volume
+                                if prev_vol is not None or prev_media is not None:
+                                    # Wait for TTS playback to complete before restoring previous volume/media
                                     started = False
                                     for _ in range(20):
                                         await asyncio.sleep(0.4)
@@ -671,6 +703,7 @@ class LumenServer:
                                                 break
                             finally:
                                 await self._restore_speaker_volume(prev_vol)
+                                await self._restore_speaker_media(self.speaker_entity, prev_media)
                         else:
                             ann = await self.ha.announce(answer, allow_while_sleeping=True)
                             spoken_via_speaker = bool(ann.get("ok"))
