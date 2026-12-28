@@ -12,6 +12,24 @@ rest_command:
         "prompt": {{ prompt | default('', true) | tojson }}
       }
 
+  lumen_speak:
+    url: http://local-lumen:8010/speak
+    method: POST
+    timeout: 90
+    content_type: application/json
+    payload: |
+      {
+        "text": {{ text | default('', true) | tojson }},
+        "source": {{ source | default('automation', true) | tojson }},
+        "priority": {{ priority | default('normal', true) | tojson }},
+        "contextual": {{ contextual | default(false) | bool | tojson }},
+        "cache_key": {{ cache_key | default('', true) | tojson }},
+        "style_hint": {{ style_hint | default('', true) | tojson }},
+        "remember": {{ remember | default(true) | bool | tojson }},
+        "allow_while_sleeping": {{ allow_while_sleeping | default(false) | bool | tojson }},
+        "play": {{ play | default(true, true) | tojson }}
+      }
+
   lumen_tts:
     url: http://local-lumen:8010/tts
     method: POST
