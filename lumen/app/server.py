@@ -787,12 +787,31 @@ class LumenServer:
             })
         if not req_chat_id and self.voice_id_enabled and not self.voice_id_log_only and self._last_voice_speaker:
             lvs = self._last_voice_speaker
-            if (time.time() - float(lvs.get("ts") or 0)) <= 30.0 and lvs.get("matched") and lvs.get("chat_id"):
-                req_chat_id = str(lvs["chat_id"])
-                print(
-                    f"LUMEN_VOICE_ID routed_conv speaker={lvs.get('name') or req_chat_id} score={lvs.get('score')}",
-                    flush=True,
-                )
+            if (time.time() - float(lvs.get("ts") or 0)) <= 30.0:
+                if lvs.get("matched") and lvs.get("chat_id"):
+                    req_chat_id = str(lvs["chat_id"])
+                    print(
+                        f"LUMEN_VOICE_ID routed_conv speaker={lvs.get('name') or req_chat_id} score={lvs.get('score')}",
+                        flush=True,
+                    )
+                else:
+                    guest_mode = False
+                    if self.ha is not None:
+                        try:
+                            guest_mode = (await self.ha.get_entity_state("input_boolean.guest_mode")) == "on"
+                        except Exception:
+                            guest_mode = False
+                    if not guest_mode:
+                        print(
+                            f"LUMEN_VOICE_ID ignored=unknown_speaker score={lvs.get('score')}",
+                            flush=True,
+                        )
+                        return web.json_response({
+                            "ok": True,
+                            "reply": "",
+                            "spoken_via_speaker": False,
+                            "ignored": "unknown_speaker",
+                        })
         user = self.users.get(req_chat_id) if req_chat_id else self.users.get(HOUSEHOLD_CHAT_ID)
         if user is None or not user.is_approved:
             user = self.users.get(HOUSEHOLD_CHAT_ID)
