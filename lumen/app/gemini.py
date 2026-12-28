@@ -1234,9 +1234,10 @@ class GeminiBrain:
                 },
             },
         }
-        if style_hint and style_hint.strip():
-            # Keep style direction OUT of contents so Gemini TTS never reads it aloud
-            body["systemInstruction"] = {"parts": [{"text": style_hint.strip()}]}
+        # NOTE: gemini-*-tts does not support systemInstruction ("Developer instruction is not enabled")
+        # and concatenating prose prompts into contents causes it to read them aloud / shift accent.
+        # Keep contents strictly verbatim until a structured style field is available.
+        _ = style_hint
         data = await self._generate(self.tts_model, body, timeout=timeout, chat_id=chat_id)
         for cand in (data.get("candidates") or []):
             for part in ((cand.get("content") or {}).get("parts") or []):
