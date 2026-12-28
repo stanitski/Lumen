@@ -1059,16 +1059,21 @@ class LumenServer:
             except Exception as exc:
                 print(f"LUMEN_CONNECTOR error={exc}", flush=True)
                 answer = f"Помилка при зверненні до Gemini: {str(exc)[:160]}"
-        try:
-            await self.ha.send_callback(self.webhook_id, {
-                "kind": "chat",
-                "answer": strip_markdown_for_tts(answer),
-                "voice": True,
-                "metadata": {"target_chat_id": "home-assistant", "parse_mode": "plain_text"},
-            })
-            print(f"LUMEN_CONNECTOR ha_replied len={len(answer)}", flush=True)
-        except Exception as exc:
-            print(f"LUMEN_CALLBACK error={exc}", flush=True)
+        clean_answer = strip_markdown_for_tts(answer)
+        if clean_answer:
+            try:
+                await self.speech.speak(
+                    SpeechRequest(
+                        text=clean_answer,
+                        source="ask_lumen",
+                        priority="normal",
+                        remember=True,
+                        play=True,
+                    )
+                )
+                print(f"LUMEN_CONNECTOR ha_spoken len={len(clean_answer)}", flush=True)
+            except Exception as exc:
+                print(f"LUMEN_CONNECTOR speak_err={exc}", flush=True)
 
     # --- Direct Telegram Bot polling & routing ---
 
@@ -3066,13 +3071,6 @@ class LumenServer:
     async def _send_direct_tg(self, chat_id: str, text_html: str) -> None:
         if self.tg_bot is not None:
             await self.tg_bot.send_message(chat_id, text_html)
-        elif self.ha is not None:
-            await self.ha.send_callback(self.webhook_id, {
-                "kind": "chat",
-                "answer": text_html,
-                "voice": False,
-                "metadata": {"target_chat_id": str(chat_id), "parse_mode": "html"},
-            })
 
     async def _alert_admins_for_user(self, user: UserProfile, reason: str, urgency: str = "urgent") -> None:
         self.storage.record_care_alert(user.chat_id, urgency, reason)
