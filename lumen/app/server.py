@@ -357,6 +357,20 @@ class LumenServer:
                 print(f"LUMEN_TTS media_save_err target={target} err={exc}", flush=True)
         return None
 
+    async def _pause_speaker_media(self, saved: tuple[str, str, str] | None) -> None:
+        """Pause currently playing media BEFORE changing volume so radio never spikes loudly."""
+        if not self.ha or not saved:
+            return
+        target = saved[0]
+        try:
+            await self.ha.pause_media(target)
+            for _ in range(10):
+                await asyncio.sleep(0.15)
+                if await self.ha.get_entity_state(target) not in ("playing", "buffering"):
+                    break
+        except Exception as exc:
+            print(f"LUMEN_TTS media_pause_err target={target} err={exc}", flush=True)
+
     async def _restore_speaker_media(self, speaker: str, saved: tuple[str, str, str] | None) -> None:
         """Resume previously playing radio/audio stream on the original entity/group after TTS completes."""
         if not self.ha or not saved:
@@ -401,6 +415,7 @@ class LumenServer:
                 self.tts_voice = orig_voice
             if play_now:
                 prev_media = await self._snapshot_speaker_media(speaker)
+                await self._pause_speaker_media(prev_media)
                 prev_vol = await self._apply_speaker_tts_volume()
                 try:
                     await self.ha.play_media_url(speaker, media_id, media_type=media_type)
@@ -691,6 +706,7 @@ class LumenServer:
                             media_id, media_type = await self._synthesize_to_media_source(clean_for_tts)
                             tts_ms = int((time.monotonic() - t_tts_start) * 1000)
                             prev_media = await self._snapshot_speaker_media(self.speaker_entity)
+                            await self._pause_speaker_media(prev_media)
                             prev_vol = await self._apply_speaker_tts_volume()
                             try:
                                 await self.ha.play_media_url(self.speaker_entity, media_id, media_type=media_type)

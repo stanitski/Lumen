@@ -186,6 +186,14 @@ class HaClient:
             return str(data.get("state") or "unknown"), (attrs if isinstance(attrs, dict) else {})
         return "unknown", {}
 
+    async def pause_media(self, entity_id: str) -> None:
+        await self.rest(
+            "POST",
+            "/services/media_player/media_pause",
+            {"entity_id": str(entity_id)},
+            timeout=10,
+        )
+
     async def set_media_volume(self, entity_id: str, volume_level: float) -> None:
         lvl = max(0.0, min(1.0, float(volume_level)))
         await self.rest(
