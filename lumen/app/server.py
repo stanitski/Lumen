@@ -488,6 +488,7 @@ class LumenServer:
             remember=bool(payload.get("remember", True)),
             allow_while_sleeping=bool(payload.get("allow_while_sleeping", False)),
             play=bool(payload.get("play", True)),
+            skip_media_restore=bool(payload.get("skip_media_restore", False)),
         )
         try:
             res = await self.speech.speak(req)

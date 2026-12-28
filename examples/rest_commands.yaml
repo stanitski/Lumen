@@ -28,7 +28,8 @@ rest_command:
         "style_hint": {{ style_hint | default('', true) | tojson }},
         "remember": {{ remember | default(true) | bool | tojson }},
         "allow_while_sleeping": {{ allow_while_sleeping | default(false) | bool | tojson }},
-        "play": {{ play | default(true, true) | tojson }}
+        "play": {{ play | default(true, true) | tojson }},
+        "skip_media_restore": {{ skip_media_restore | default(false) | bool | tojson }}
       }
 
   lumen_event:
