@@ -32,6 +32,7 @@ DEFAULT_STYLE_HINTS = {
     "critical": "Speak clearly, firmly, and urgently at a brisk steady pace, without shouting.",
     "normal": "Speak calmly, warmly, and naturally in a relaxed conversational tone, like a helpful housemate.",
     "low": "Speak softly, calmly, and gently at a slightly slower relaxed pace.",
+    "news": "Read neutrally, calmly, and clearly like a concise radio news anchor. Steady factual pace, no theatrical emotion, no warm podcast cadence.",
     "book": "Read smoothly, warmly, and steadily as a calm audiobook narrator without dramatic exaggeration.",
 }
 
@@ -56,6 +57,8 @@ def resolve_style_hint(
         return clean_explicit
     if source == "book":
         base = DEFAULT_STYLE_HINTS["book"]
+    elif source == "news":
+        base = DEFAULT_STYLE_HINTS["news"]
     else:
         base = DEFAULT_STYLE_HINTS.get(normalize_priority(priority), DEFAULT_STYLE_HINTS["normal"])
     if sleeping and normalize_priority(priority) != "critical":
