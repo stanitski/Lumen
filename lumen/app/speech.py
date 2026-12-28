@@ -154,6 +154,8 @@ class SpeechCoordinator:
         self.last_spoken_source: str = ""
         self._paused_media: MediaSnapshot | None = None
         self._paused_tv: TvSnapshot | None = None
+        self._pending_restore_task: asyncio.Task | None = None
+        self.pending_restore_delay: float = 20.0
 
     def should_ignore_echo(self) -> bool:
         return bool(self.is_speaking or time.time() < self.cooldown_until)
@@ -292,6 +294,36 @@ class SpeechCoordinator:
         except Exception as exc:
             print(f"LUMEN_SPEECH tv_restore_err target={tv_snap.entity_id} err={exc}", flush=True)
 
+    def _cancel_pending_restore(self) -> None:
+        if self._pending_restore_task is not None and not self._pending_restore_task.done():
+            self._pending_restore_task.cancel()
+        self._pending_restore_task = None
+
+    def _schedule_pending_restore(self) -> None:
+        self._cancel_pending_restore()
+        if self._paused_media is None and self._paused_tv is None:
+            return
+
+        async def _watchdog() -> None:
+            try:
+                await asyncio.sleep(self.pending_restore_delay)
+                async with self._lock:
+                    media = self._paused_media
+                    tv = self._paused_tv
+                    self._paused_media = None
+                    self._paused_tv = None
+                    if media or tv:
+                        print("LUMEN_SPEECH auto_restore_after_idle", flush=True)
+                        await self.restore_media(media)
+                        await self.restore_tv(tv)
+            except asyncio.CancelledError:
+                return
+
+        try:
+            self._pending_restore_task = asyncio.create_task(_watchdog())
+        except RuntimeError:
+            self._pending_restore_task = None
+
     async def speak(self, req: SpeechRequest) -> dict[str, Any]:
         t0 = time.monotonic()
         prio = normalize_priority(req.priority)
@@ -313,6 +345,7 @@ class SpeechCoordinator:
             return {"ok": True, "played": False, "skipped": "sleeping", "text": raw_text}
 
         async with self._lock:
+            self._cancel_pending_restore()
             final_text = raw_text
             snap: MediaSnapshot | None = self._paused_media
             tv_snap: TvSnapshot | None = self._paused_tv
@@ -399,6 +432,7 @@ class SpeechCoordinator:
                     if req.skip_media_restore:
                         self._paused_media = snap
                         self._paused_tv = tv_snap
+                        self._schedule_pending_restore()
                     else:
                         await self.restore_media(snap)
                         await self.restore_tv(tv_snap)
