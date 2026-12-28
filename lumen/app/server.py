@@ -1282,22 +1282,17 @@ class LumenServer:
             print(f"LUMEN_TTS_VOICE save_err={exc}", flush=True)
         print(f"LUMEN_TTS_VOICE changed={clean}", flush=True)
 
-    def _build_tts_voice_card(self) -> tuple[str, dict[str, Any]]:
-        presets = ["Milo", "Bodi", "Algenib", "Algieba", "Iapetus", "Enzo"]
-        rows: list[list[dict[str, str]]] = []
-        for i in range(0, len(presets), 3):
-            row: list[dict[str, str]] = []
-            for v in presets[i : i + 3]:
-                mark = "✅ " if v == self.tts_voice else ""
-                row.append({"text": f"{mark}{v}", "callback_data": f"lumen_tts_voice:{v}"})
-            rows.append(row)
+    def _build_tts_voice_card(self) -> tuple[str, dict[str, Any] | None]:
         txt = (
             f"🎙 <b>Голос Люмена (TTS)</b>\n"
             f"Зараз: <code>{escape_html(self.tts_voice)}</code>\n\n"
-            f"Натисни кнопку або напиши <code>/tts_voice Назва</code> "
-            f"(змінюється миттєво, без перезапуску)."
+            f"Щоб змінити, напиши:\n"
+            f"<code>/lumen_voice Назва</code>\n"
+            f"<i>(Наприклад: Milo, Bodi, Algieba, Algenib, Iapetus, Charon, Puck, Kore, Enzo — "
+            f"або будь-який інший із <a href=\"https://aistudio.google.com/generate-speech\">Google AI Studio</a>.)</i>\n\n"
+            f"Змінюється миттєво, без перезапуску."
         )
-        return txt, {"inline_keyboard": rows}
+        return txt, None
 
     def _handle_voice_command(self, user: UserProfile, full_text: str) -> str:
         toks = full_text.split(maxsplit=1)
@@ -1616,7 +1611,7 @@ class LumenServer:
             return self._build_study_overview(user)
         if cmd == "/voice":
             return self._handle_voice_command(user, full_text), None
-        if cmd == "/tts_voice" and user.is_admin:
+        if cmd in ("/tts_voice", "/lumen_voice") and user.is_admin:
             toks = full_text.split(maxsplit=1)
             if len(toks) >= 2 and toks[1].strip():
                 self._apply_tts_voice_live(toks[1].strip())
