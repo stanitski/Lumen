@@ -31,6 +31,22 @@ rest_command:
         "play": {{ play | default(true, true) | tojson }}
       }
 
+  lumen_event:
+    url: http://local-lumen:8010/event
+    method: POST
+    timeout: 15
+    content_type: application/json
+    payload: |
+      {
+        "event": {{ event | default('', true) | tojson }},
+        "priority": {{ priority | default('', true) | tojson }},
+        "source": {{ source | default('home_assistant', true) | tojson }},
+        "instant_text": {{ instant_text | default('', true) | tojson }},
+        "think": {{ think | default(true) | bool | tojson }},
+        "notify_telegram": {{ notify_telegram | default(false) | bool | tojson }},
+        "data": {{ event_data | default({}, true) | tojson }}
+      }
+
   lumen_tts:
     url: http://local-lumen:8010/tts
     method: POST

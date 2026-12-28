@@ -32,6 +32,13 @@ from .book_reader import (
     slice_for_minutes,
     split_tts_chunks,
 )
+from .events import (
+    build_event_prompt,
+    is_silent_reply,
+    normalize_event_name,
+    resolve_event_priority,
+    resolve_instant_phrase,
+)
 from .gemini import GeminiBrain, format_local_ts
 from .ha_client import HaClient
 from .i18n import cap_label, load_guide_text, normalize_lang, t
@@ -859,6 +866,172 @@ class LumenServer:
             "text": answer,
             "spoken_via_speaker": spoken_via_speaker,
         })
+
+    async def handle_event(self, request: web.Request) -> web.Response:
+        """Unified HA -> Lumen event intake.
+
+        Accepts JSON:
+          {event, data?, priority?, instant_text?, source?, think?, notify_telegram?}
+
+        For critical events, an instant cached reflex phrase is spoken immediately
+        ("підкірка") while the full event is processed in the background by Lumen,
+        which may silently save context (replying SILENT) or speak a concise follow-up.
+        """
+        try:
+            payload = await request.json()
+        except Exception:
+            return web.json_response({"ok": False, "error": "invalid_json"}, status=400)
+
+        event_name = normalize_event_name(payload.get("event") or payload.get("event_type") or "")
+        if not event_name:
+            return web.json_response({"ok": False, "error": "empty_event"}, status=400)
+
+        data = payload.get("data")
+        if not isinstance(data, dict):
+            data = {"value": data} if data is not None else {}
+
+        priority = resolve_event_priority(event_name, payload.get("priority"))
+        source = str(payload.get("source") or "home_assistant").strip() or "home_assistant"
+        think = bool(payload.get("think", True))
+        notify_telegram = bool(payload.get("notify_telegram", False))
+        instant_text = resolve_instant_phrase(
+            event_name,
+            lang=self.language,
+            priority=priority,
+            explicit_text=str(payload.get("instant_text") or ""),
+        )
+
+        print(
+            f"LUMEN_EVENT received event={event_name} priority={priority} "
+            f"reflex={bool(instant_text)} think={think} source={source}",
+            flush=True,
+        )
+
+        task = asyncio.create_task(
+            self._process_home_event(
+                event_name=event_name,
+                data=data,
+                priority=priority,
+                source=source,
+                instant_text=instant_text,
+                think=think,
+                notify_telegram=notify_telegram,
+            )
+        )
+        self._bg_tasks.add(task)
+        task.add_done_callback(self._bg_tasks.discard)
+
+        return web.json_response(
+            {
+                "ok": True,
+                "status": "accepted",
+                "event": event_name,
+                "priority": priority,
+                "reflex": bool(instant_text),
+                "think": think,
+            },
+            status=202,
+        )
+
+    async def _process_home_event(
+        self,
+        *,
+        event_name: str,
+        data: dict[str, Any],
+        priority: str,
+        source: str,
+        instant_text: str,
+        think: bool,
+        notify_telegram: bool,
+    ) -> None:
+        assert self.brain is not None
+        is_critical = priority == "critical"
+
+        # 1. Reflex path ("підкірка"): speak immediately from permanent phrase cache.
+        if instant_text:
+            try:
+                await self.speech.speak(
+                    SpeechRequest(
+                        text=instant_text,
+                        source=event_name,
+                        priority=priority,
+                        cache_key=f"ev_{event_name}",
+                        allow_while_sleeping=is_critical,
+                        remember=True,
+                        play=True,
+                    )
+                )
+            except Exception as exc:
+                print(f"LUMEN_EVENT reflex_err event={event_name} err={exc}", flush=True)
+
+            if is_critical and self.tg_bot and self.admin_chat_id:
+                try:
+                    await self.tg_bot.send_message(
+                        self.admin_chat_id,
+                        f"🚨 <b>{escape_html(event_name)}</b>: {escape_html(instant_text)}",
+                    )
+                except Exception as exc:
+                    print(f"LUMEN_EVENT tg_reflex_err event={event_name} err={exc}", flush=True)
+
+        if not think:
+            return
+
+        # 2. Cognitive path ("розум"): let Lumen evaluate context, memory, calendar, etc.
+        user = self.users.get(HOUSEHOLD_CHAT_ID)
+        if user is None:
+            print(f"LUMEN_EVENT no_household_user event={event_name}", flush=True)
+            return
+
+        prompt = build_event_prompt(
+            event_name,
+            data,
+            priority=priority,
+            reflex_spoken=instant_text,
+            source=source,
+            lang=self.language,
+        )
+        t0 = time.monotonic()
+        async with self._get_lock(HOUSEHOLD_CHAT_ID):
+            try:
+                res = await self.brain.chat(user, prompt)
+                answer = (res.text or "").strip()
+            except Exception as exc:
+                print(f"LUMEN_EVENT think_err event={event_name} err={exc}", flush=True)
+                return
+
+        llm_ms = int((time.monotonic() - t0) * 1000)
+        if is_silent_reply(answer):
+            print(f"LUMEN_EVENT silent event={event_name} llm_ms={llm_ms}", flush=True)
+            return
+
+        clean_answer = strip_markdown_for_tts(answer)
+        if not clean_answer:
+            print(f"LUMEN_EVENT empty_after_strip event={event_name} llm_ms={llm_ms}", flush=True)
+            return
+
+        print(f"LUMEN_EVENT speak event={event_name} llm_ms={llm_ms} len={len(clean_answer)}", flush=True)
+        try:
+            await self.speech.speak(
+                SpeechRequest(
+                    text=clean_answer,
+                    source=event_name,
+                    priority=priority,
+                    allow_while_sleeping=is_critical,
+                    remember=True,
+                    play=True,
+                )
+            )
+        except Exception as exc:
+            print(f"LUMEN_EVENT speak_err event={event_name} err={exc}", flush=True)
+
+        if (notify_telegram or is_critical) and self.tg_bot and self.admin_chat_id:
+            try:
+                await self.tg_bot.send_message(
+                    self.admin_chat_id,
+                    f"ℹ️ <b>{escape_html(event_name)}</b>: {escape_html(clean_answer)}",
+                )
+            except Exception as exc:
+                print(f"LUMEN_EVENT tg_err event={event_name} err={exc}", flush=True)
 
     async def handle_connector(self, request: web.Request) -> web.Response:
         """Channel for Home Assistant automations (script.ask_lumen) -> household-automation context."""
@@ -3293,6 +3466,7 @@ def build_app(srv: LumenServer) -> web.Application:
     app.router.add_post("/tts", srv.handle_tts)
     app.router.add_post("/news/process", srv.handle_news_process)
     app.router.add_post("/text", srv.handle_text)
+    app.router.add_post("/event", srv.handle_event)
     app.router.add_post("/connector", srv.handle_connector)
     app.router.add_post("/conversation", srv.handle_conversation)
     app.router.add_get("/admin/users", srv.handle_admin_users)
