@@ -572,6 +572,21 @@ class LumenStorage:
                 self._prune_short_term(conn, clean_scope, now)
         return {"ok": True, "scope": clean_scope, "key": clean_key, "value": clean_val}
 
+    def set_fact(self, scope: str, key: str, value: str, author_chat_id: str = "") -> dict[str, Any]:
+        return self.remember_fact(scope, key, value, author_chat_id=author_chat_id)
+
+    def get_fact(self, scope: str, key: str) -> str | None:
+        clean_scope = str(scope).strip()
+        clean_key = key.strip().lower()[:80]
+        if not clean_scope or not clean_key:
+            return None
+        with self._conn() as conn:
+            row = conn.execute(
+                "SELECT value FROM facts WHERE scope = ? AND key = ?",
+                (clean_scope, clean_key),
+            ).fetchone()
+        return str(row["value"]) if row else None
+
     def forget_fact(self, scope: str, key: str) -> dict[str, Any]:
         clean_scope = str(scope).strip()
         clean_key = key.strip().lower()[:80]
