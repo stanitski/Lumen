@@ -631,9 +631,52 @@ class LumenServer:
             print(f"LUMEN_STT error={exc}", flush=True)
             return web.json_response({"ok": False, "error": str(exc)}, status=502)
 
+    async def _fetch_article_text(self, url: str, max_chars: int = 2800) -> str:
+        """Fetch an article URL and extract plain text for richer news summarization."""
+        u = str(url or "").strip()
+        if not u.startswith(("http://", "https://")) or self.session is None:
+            return ""
+        try:
+            headers = {
+                "User-Agent": (
+                    "Mozilla/5.0 (X11; Linux aarch64) AppleWebKit/537.36 "
+                    "(KHTML, like Gecko) Chrome/126.0 Safari/537.36"
+                ),
+                "Accept-Language": "uk,en;q=0.8",
+            }
+            async with self.session.get(
+                u,
+                headers=headers,
+                timeout=aiohttp.ClientTimeout(total=6),
+                allow_redirects=True,
+            ) as resp:
+                if resp.status != 200:
+                    return ""
+                ctype = (resp.content_type or "").lower()
+                if "html" not in ctype and "text" not in ctype:
+                    return ""
+                raw_html = await resp.text(errors="ignore")
+            # Remove scripts, styles, nav, headers, footers, noscript, svg
+            cleaned = re.sub(
+                r"<(script|style|noscript|svg|nav|header|footer|aside)[^>]*>.*?</\1>",
+                " ",
+                raw_html,
+                flags=re.IGNORECASE | re.DOTALL,
+            )
+            cleaned = re.sub(r"<br\s*/?>|</p>|</div>|</li>|</h[1-6]>", "\n", cleaned, flags=re.IGNORECASE)
+            cleaned = re.sub(r"<[^>]+>", " ", cleaned)
+            cleaned = html.unescape(cleaned)
+            lines = [re.sub(r"\s+", " ", ln).strip() for ln in cleaned.splitlines()]
+            # Keep meaningful sentences/paragraphs, drop short menu noise
+            kept = [ln for ln in lines if len(ln) >= 35]
+            return "\n".join(kept)[:max_chars].strip()
+        except Exception as exc:
+            print(f"LUMEN_ASK fetch_url_skip err={exc}", flush=True)
+            return ""
+
     async def handle_ask(self, request: web.Request) -> web.Response:
         """Unified lightweight endpoint for external HA automations (flash-lite, no history/tools).
-        Accepts JSON: {prompt|instructions, system_prompt?, response_format: 'text'|'json', task_name?, temperature?, max_output_tokens?}
+        Accepts JSON: {prompt|instructions, system_prompt?, response_format: 'text'|'json', task_name?, fetch_url?, temperature?, max_output_tokens?}
         """
         assert self.brain is not None
         try:
@@ -644,10 +687,17 @@ class LumenServer:
         system_prompt = str(payload.get("system_prompt") or "").strip()
         response_format = str(payload.get("response_format") or "text").strip().lower()
         task_name = str(payload.get("task_name") or "").strip()[:40]
+        fetch_url = str(payload.get("fetch_url") or "").strip()
         temperature = float(payload.get("temperature") if payload.get("temperature") is not None else 0.3)
         max_tokens = int(payload.get("max_output_tokens") or 1024)
         if not prompt:
             return web.json_response({"ok": False, "error": "empty_prompt"}, status=400)
+        fetched_chars = 0
+        if fetch_url:
+            article_text = await self._fetch_article_text(fetch_url)
+            if article_text:
+                fetched_chars = len(article_text)
+                prompt = f"{prompt}\n\nТекст статті:\n{article_text}"
         try:
             res = await self.brain.ask_lightweight(
                 prompt=prompt,
@@ -658,7 +708,11 @@ class LumenServer:
                 max_output_tokens=max_tokens,
             )
             status_code = 200 if res.get("ok") else 502
-            print(f"LUMEN_ASK task={task_name or 'general'} fmt={response_format} ok={res.get('ok')}", flush=True)
+            print(
+                f"LUMEN_ASK task={task_name or 'general'} fmt={response_format} ok={res.get('ok')}"
+                + (f" fetched_chars={fetched_chars}" if fetch_url else ""),
+                flush=True,
+            )
             return web.json_response(res, status=status_code)
         except Exception as exc:
             print(f"LUMEN_ASK error task={task_name or 'general'} err={exc}", flush=True)

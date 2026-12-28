@@ -9,7 +9,8 @@ rest_command:
         "task_name": {{ task_name | default('', true) | tojson }},
         "response_format": {{ response_format | default('text', true) | tojson }},
         "system_prompt": {{ system_prompt | default('', true) | tojson }},
-        "prompt": {{ prompt | default('', true) | tojson }}
+        "prompt": {{ prompt | default('', true) | tojson }},
+        "fetch_url": {{ fetch_url | default('', true) | tojson }}
       }
 
   lumen_speak:
