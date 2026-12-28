@@ -191,7 +191,12 @@ class LumenServer:
         self.book_tts_engine = str(cfg.get("book_tts_engine") or TTS_ENGINE_ID).strip()
         self.tts_provider = str(cfg.get("tts_provider") or "gemini").strip().lower()
         self.tts_model = str(cfg.get("tts_model") or "gemini-3.8-flash-lite-tts").strip()
-        self.tts_voice = str(cfg.get("tts_voice") or "Enzo").strip()
+        saved_tts_voice = ""
+        try:
+            saved_tts_voice = str(self.storage.get_fact(HOUSEHOLD_SCOPE, "tts_voice") or "").strip()
+        except Exception:
+            saved_tts_voice = ""
+        self.tts_voice = saved_tts_voice or str(cfg.get("tts_voice") or "Enzo").strip()
         self.announce_script = str(cfg.get("announce_script") or "").strip()
         self.health_sensors = cfg.get("health_sensors") if isinstance(cfg.get("health_sensors"), dict) else {}
         self.voice_id_enabled = bool(cfg.get("voice_id_enabled", False))
@@ -986,6 +991,18 @@ class LumenServer:
         if data.startswith("lumen_poll:"):
             await self._handle_poll_callback(cb_id, from_id, chat_id, msg_id, data)
             return
+        if data.startswith("lumen_tts_voice:"):
+            if not is_admin:
+                await self.tg_bot.answer_callback_query(cb_id, "Лише для адміністратора")
+                return
+            new_voice = data.split(":", 1)[1].strip()
+            if new_voice:
+                self._apply_tts_voice_live(new_voice)
+                txt, kb = self._build_tts_voice_card()
+                await self.tg_bot.answer_callback_query(cb_id, f"Голос змінено на {new_voice}")
+                if msg_id:
+                    await self.tg_bot.edit_message_text(chat_id, msg_id, txt, reply_markup=kb)
+            return
 
         # Auth & admin callbacks -> admin only
         if data.startswith("lumen_auth:") or data.startswith("lumen_admin:"):
@@ -1249,6 +1266,38 @@ class LumenServer:
                 await asyncio.wait_for(stop_event.wait(), timeout=4.5)
             except asyncio.TimeoutError:
                 continue
+
+    def _apply_tts_voice_live(self, voice_name: str) -> None:
+        clean = str(voice_name or "").strip()[:40]
+        if not clean:
+            return
+        self.tts_voice = clean
+        if hasattr(self, "speech") and self.speech is not None:
+            self.speech.tts_voice = clean
+        if self.brain is not None:
+            self.brain.tts_voice = clean
+        try:
+            self.storage.set_fact(HOUSEHOLD_SCOPE, "tts_voice", clean)
+        except Exception as exc:
+            print(f"LUMEN_TTS_VOICE save_err={exc}", flush=True)
+        print(f"LUMEN_TTS_VOICE changed={clean}", flush=True)
+
+    def _build_tts_voice_card(self) -> tuple[str, dict[str, Any]]:
+        presets = ["Milo", "Bodi", "Algenib", "Algieba", "Iapetus", "Enzo"]
+        rows: list[list[dict[str, str]]] = []
+        for i in range(0, len(presets), 3):
+            row: list[dict[str, str]] = []
+            for v in presets[i : i + 3]:
+                mark = "✅ " if v == self.tts_voice else ""
+                row.append({"text": f"{mark}{v}", "callback_data": f"lumen_tts_voice:{v}"})
+            rows.append(row)
+        txt = (
+            f"🎙 <b>Голос Люмена (TTS)</b>\n"
+            f"Зараз: <code>{escape_html(self.tts_voice)}</code>\n\n"
+            f"Натисни кнопку або напиши <code>/tts_voice Назва</code> "
+            f"(змінюється миттєво, без перезапуску)."
+        )
+        return txt, {"inline_keyboard": rows}
 
     def _handle_voice_command(self, user: UserProfile, full_text: str) -> str:
         toks = full_text.split(maxsplit=1)
@@ -1567,6 +1616,11 @@ class LumenServer:
             return self._build_study_overview(user)
         if cmd == "/voice":
             return self._handle_voice_command(user, full_text), None
+        if cmd == "/tts_voice" and user.is_admin:
+            toks = full_text.split(maxsplit=1)
+            if len(toks) >= 2 and toks[1].strip():
+                self._apply_tts_voice_live(toks[1].strip())
+            return self._build_tts_voice_card()
         if user.is_admin:
             if cmd == "/users":
                 return self._build_users_list()
