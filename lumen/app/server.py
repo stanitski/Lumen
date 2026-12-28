@@ -797,8 +797,8 @@ class LumenServer:
                 llm_ms = int((time.monotonic() - t_conv_start) * 1000)
                 answer = res.text
                 already_announced = bool(res.announced_to_telegram)
-                # If the model already called announce tool directly, don't speak twice
-                if speak_via_speaker and answer and not already_announced:
+                # If the model already called announce tool or just started radio/music, don't speak over it
+                if speak_via_speaker and answer and not already_announced and not getattr(res, "started_media", False):
                     t_tts_start = time.monotonic()
                     try:
                         if self.tts_provider == "gemini" and os.path.isdir("/media"):

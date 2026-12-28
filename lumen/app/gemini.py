@@ -670,6 +670,7 @@ class OutgoingPhoto:
 class ChatResult:
     text: str
     announced_to_telegram: bool = False
+    started_media: bool = False
     attachments: list[OutgoingPhoto] | None = None
 
 
@@ -1491,6 +1492,7 @@ class GeminiBrain:
         allowed_decls = self.allowed_tool_declarations(user)
         final_text = ""
         announced_to_telegram = False
+        started_media = False
         announced_messages: list[str] = []
         attachments_out: list[OutgoingPhoto] = []
 
@@ -1555,6 +1557,14 @@ class GeminiBrain:
                         announced_messages.append(msg_spoken)
                     if res.get("delivered_to_telegram"):
                         announced_to_telegram = True
+                if fn_name == "control_entity" and isinstance(res, dict) and not res.get("error"):
+                    ent = str(fn_args.get("entity_id") or "").lower()
+                    act = str(fn_args.get("action") or "").lower()
+                    if (
+                        (ent.startswith("script.") and act == "turn_on" and any(k in ent for k in ("radio", "music", "media", "play")))
+                        or (ent.startswith("media_player.") and act in ("media_play", "play_media"))
+                    ):
+                        started_media = True
                 response_parts.append({
                     "functionResponse": {
                         "name": fn_name,
@@ -1593,7 +1603,12 @@ class GeminiBrain:
         stored_user = prompt_text if attachment is None else f"[Вкладення: {attachment[0]}] {prompt_text}"
         self.storage.add_message(user.chat_id, "user", stored_user, ts=current_ts)
         self.storage.add_message(user.chat_id, "model", final_text, ts=int(time.time()))
-        return ChatResult(text=final_text, announced_to_telegram=announced_to_telegram, attachments=attachments_out or None)
+        return ChatResult(
+            text=final_text,
+            announced_to_telegram=announced_to_telegram,
+            started_media=started_media,
+            attachments=attachments_out or None,
+        )
 
     async def process_news(self, title: str, description: str, link: str = "") -> dict[str, Any]:
         user_msg = f"Заголовок: {title}\nОпис: {description}\nПосилання: {link}"
