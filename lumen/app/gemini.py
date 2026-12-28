@@ -1221,20 +1221,22 @@ class GeminiBrain:
         clean_text = str(text or "").strip()
         if not clean_text:
             raise ValueError("Empty TTS text")
-        prompt = f"{style_hint.strip()}: {clean_text}" if style_hint.strip() else clean_text
         body: dict[str, Any] = {
-            "contents": [{"role": "user", "parts": [{"text": prompt}]}],
+            "contents": [{"role": "user", "parts": [{"text": clean_text}]}],
             "generationConfig": {
                 "responseModalities": ["AUDIO"],
                 "speechConfig": {
                     "voiceConfig": {
                         "prebuiltVoiceConfig": {
-                            "voiceName": str(voice or self.tts_voice or "Enzo"),
+                            "voiceName": str(voice or self.tts_voice or "Milo"),
                         }
                     }
                 },
             },
         }
+        if style_hint and style_hint.strip():
+            # Keep style direction OUT of contents so Gemini TTS never reads it aloud
+            body["systemInstruction"] = {"parts": [{"text": style_hint.strip()}]}
         data = await self._generate(self.tts_model, body, timeout=timeout, chat_id=chat_id)
         for cand in (data.get("candidates") or []):
             for part in ((cand.get("content") or {}).get("parts") or []):

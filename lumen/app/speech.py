@@ -29,11 +29,17 @@ PRIORITY_RANK = {
 }
 
 DEFAULT_STYLE_HINTS = {
-    "critical": "Speak clearly, firmly, and urgently at a brisk steady pace, without shouting.",
-    "normal": "Speak calmly, warmly, and naturally in a relaxed conversational tone, like a helpful housemate.",
-    "low": "Speak softly, calmly, and gently at a slightly slower relaxed pace.",
-    "news": "Read neutrally, calmly, and clearly like a concise radio news anchor. Steady factual pace, no theatrical emotion, no warm podcast cadence.",
-    "book": "Read smoothly, warmly, and steadily as a calm audiobook narrator without dramatic exaggeration.",
+    "critical": "Говори чітко, зібрано та впевнено, трохи швидшим рівним темпом, без крику. Зберігай природну українську вимову.",
+    "normal": "Говори спокійно, тепло і природно, у розмовному тоні. Зберігай природну українську вимову.",
+    "low": "Говори м'яко, спокійно і неквапливо. Зберігай природну українську вимову.",
+    "power": "Говори спокійно, коротко та ділово, без зайвих емоцій. Зберігай природну українську вимову.",
+    "news": "Читай нейтрально, сухо і чітко, як диктор радіоновин. Рівний фактичний темп, без подкаст-інтонацій і театральності. Зберігай природну українську вимову.",
+    "weather": "Говори свіжо, стримано-дружньо та ділово. Зберігай природну українську вимову.",
+    "calendar": "Говори свіжо, стримано-дружньо та ділово. Зберігай природну українську вимову.",
+    "reminder": "Говори доброзичливо та чітко, з легким акцентом на дії. Зберігай природну українську вимову.",
+    "arrive": "Говори тепло, невимушено та коротко. Зберігай природну українську вимову.",
+    "service": "Говори ультра-коротко, нейтрально і по-діловому. Зберігай природну українську вимову.",
+    "book": "Читай плавно, тепло та рівно, як спокійний диктор аудіокниги без перегравання. Зберігай природну українську вимову.",
 }
 
 
@@ -55,14 +61,12 @@ def resolve_style_hint(
     clean_explicit = str(explicit_hint or "").strip()
     if clean_explicit:
         return clean_explicit
-    if source == "book":
-        base = DEFAULT_STYLE_HINTS["book"]
-    elif source == "news":
-        base = DEFAULT_STYLE_HINTS["news"]
+    if source in DEFAULT_STYLE_HINTS:
+        base = DEFAULT_STYLE_HINTS[source]
     else:
         base = DEFAULT_STYLE_HINTS.get(normalize_priority(priority), DEFAULT_STYLE_HINTS["normal"])
     if sleeping and normalize_priority(priority) != "critical":
-        base += " Speak more softly and quietly because it is nighttime."
+        base += " Говори тихіше та м'якше, зараз ніч."
     return base
 
 
