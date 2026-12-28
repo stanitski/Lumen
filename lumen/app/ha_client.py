@@ -194,6 +194,14 @@ class HaClient:
             timeout=10,
         )
 
+    async def seek_media(self, entity_id: str, seek_position: float) -> None:
+        await self.rest(
+            "POST",
+            "/services/media_player/media_seek",
+            {"entity_id": str(entity_id), "seek_position": round(max(0.0, float(seek_position)), 1)},
+            timeout=10,
+        )
+
     async def set_media_volume(self, entity_id: str, volume_level: float) -> None:
         lvl = max(0.0, min(1.0, float(volume_level)))
         await self.rest(

@@ -36,6 +36,7 @@ from .gemini import GeminiBrain, format_local_ts
 from .ha_client import HaClient
 from .i18n import cap_label, load_guide_text, normalize_lang, t
 from .silpo_mcp import SilpoMcpClient
+from .speech import SpeechCoordinator, SpeechRequest, phrase_cache_filename
 from .storage import HOUSEHOLD_CHAT_ID, HOUSEHOLD_SCOPE, LumenStorage, short_term_scope
 from .tg_bot import TelegramBotClient, TelegramConflictError, escape_html
 from .tg_reader import TelegramReader
@@ -50,7 +51,7 @@ from .users import (
 from .voice_id import DEFAULT_MODEL_NAME as VOICE_ID_MODEL_NAME, VoiceIdEngine, average_embeddings
 
 
-VERSION = "3.5.0"
+VERSION = "3.6.0"
 CONFIG_DIR = os.environ.get("LUMEN_CONFIG_DIR", "/config")
 DATA_DIR = os.environ.get("LUMEN_DATA_DIR", "/data")
 BOOKS_DIR = os.path.join(DATA_DIR, "books")
@@ -207,6 +208,26 @@ class LumenServer:
         self._last_voice_speaker: dict[str, Any] | None = None
         self._tts_speaking: bool = False
         self._tts_cooldown_until: float = 0.0
+        self.speech = SpeechCoordinator(
+            synthesize_fn=lambda text, style_hint, voice, cache_key: self._synthesize_to_media_source(
+                text,
+                style_hint=style_hint,
+                chat_id=HOUSEHOLD_CHAT_ID,
+                voice=voice,
+                cache_key=cache_key,
+            ),
+            ha_getter=lambda: self.ha,
+            storage=self.storage,
+            speaker_entity=self.speaker_entity,
+            speaker_group_entity=self.speaker_group_entity,
+            tts_voice=self.tts_voice,
+            tts_model=self.tts_model,
+            media_dir=TTS_MEDIA_DIR,
+            rewrite_fn=self._rewrite_announcement_contextual,
+            apply_volume_fn=self._apply_speaker_tts_volume_for_prio,
+            restore_volume_fn=self._restore_speaker_volume,
+            is_sleeping_fn=self._is_sleeping_now,
+        )
 
     def _get_lock(self, chat_id: str) -> asyncio.Lock:
         lock = self._user_locks.get(chat_id)
@@ -385,9 +406,55 @@ class LumenServer:
         except Exception as exc:
             print(f"LUMEN_TTS media_restore_err target={target} err={exc}", flush=True)
 
-    async def handle_tts(self, request: web.Request) -> web.Response:
-        """Self-contained TTS endpoint for HA automations (Gemini TTS -> 48k MP3 -> optional speaker playback).
-        Accepts JSON: {text, speaker?, voice?, style_hint?, play?}
+    async def _is_sleeping_now(self) -> bool:
+        if not self.ha:
+            return False
+        try:
+            return await self.ha.get_entity_state("input_boolean.sleeping") == "on"
+        except Exception:
+            return False
+
+    async def _apply_speaker_tts_volume_for_prio(self, _speaker: str, prio: str) -> float | None:
+        if prio == "critical":
+            # Ensure critical alerts are clearly audible even at night
+            return await self._apply_speaker_tts_volume()
+        return await self._apply_speaker_tts_volume()
+
+    async def _rewrite_announcement_contextual(self, raw_text: str, ctx: dict[str, Any]) -> str:
+        if not self.brain:
+            return raw_text
+        playing_info = "nothing"
+        if ctx.get("playing_book"):
+            playing_info = "an audiobook chapter is currently playing"
+        elif ctx.get("playing_media"):
+            playing_info = f"radio/media is currently playing ({ctx.get('playing_media')})"
+        last_sp = str(ctx.get("last_spoken") or "").strip()
+        sys_prompt = (
+            "You are Lumen, a calm, natural, helpful household AI speaking aloud on a home speaker. "
+            "Rewrite the factual announcement into ONE short, natural spoken sentence in Ukrainian (max 25 words). "
+            "Keep all numbers, times, and facts exact. No markdown, no emojis, no quotes."
+        )
+        user_prompt = (
+            f"Fact: {raw_text}\n"
+            f"Context: sleeping={ctx.get('sleeping')}, priority={ctx.get('priority')}, media={playing_info}"
+            + (f", recently_said={last_sp[:160]}" if last_sp else "")
+            + "\nIf an audiobook or radio is playing, briefly acknowledge the interruption and say you'll return to it."
+        )
+        res = await self.brain.ask_lightweight(
+            prompt=user_prompt,
+            system_prompt=sys_prompt,
+            response_format="text",
+            task_name="speech_rewrite",
+            temperature=0.35,
+            max_output_tokens=160,
+        )
+        if res.get("ok") and res.get("data"):
+            return str(res["data"]).strip()
+        return raw_text
+
+    async def handle_speak(self, request: web.Request) -> web.Response:
+        """Unified Speech Coordinator endpoint for HA automations, alerts, and books.
+        Accepts JSON: {text, source?, priority?, contextual?, cache_key?, style_hint?, speaker?, voice?, remember?, allow_while_sleeping?, play?}
         """
         assert self.ha is not None and self.brain is not None
         try:
@@ -397,56 +464,31 @@ class LumenServer:
         text = str(payload.get("text") or payload.get("message") or "").strip()
         if not text:
             return web.json_response({"ok": False, "error": "empty_text"}, status=400)
-        speaker = str(payload.get("speaker") or self.speaker_entity or "").strip()
-        voice = str(payload.get("voice") or self.tts_voice or "Enzo").strip()
-        style_hint = str(payload.get("style_hint") or "").strip()
-        play_now = bool(payload.get("play", True)) and bool(speaker)
+        req = SpeechRequest(
+            text=text,
+            source=str(payload.get("source") or "automation").strip(),
+            priority=str(payload.get("priority") or "normal").strip(),
+            contextual=bool(payload.get("contextual", False)),
+            cache_key=str(payload.get("cache_key") or "").strip(),
+            style_hint=str(payload.get("style_hint") or "").strip(),
+            speaker=str(payload.get("speaker") or self.speaker_entity or "").strip(),
+            voice=str(payload.get("voice") or self.tts_voice or "Milo").strip(),
+            remember=bool(payload.get("remember", True)),
+            allow_while_sleeping=bool(payload.get("allow_while_sleeping", False)),
+            play=bool(payload.get("play", True)),
+        )
         try:
-            orig_voice = self.tts_voice
-            if voice and voice != self.tts_voice:
-                self.tts_voice = voice
-            try:
-                media_id, media_type = await self._synthesize_to_media_source(
-                    text,
-                    style_hint=style_hint,
-                    chat_id=HOUSEHOLD_CHAT_ID,
-                )
-            finally:
-                self.tts_voice = orig_voice
-            if play_now:
-                prev_media = await self._snapshot_speaker_media(speaker)
-                await self._pause_speaker_media(prev_media)
-                prev_vol = await self._apply_speaker_tts_volume()
-                try:
-                    await self.ha.play_media_url(speaker, media_id, media_type=media_type)
-                    started = False
-                    for _ in range(16):
-                        await asyncio.sleep(0.4)
-                        if await self.ha.get_entity_state(speaker) in ("playing", "buffering"):
-                            started = True
-                            break
-                    if started:
-                        waited = 0.0
-                        while waited < 120.0:
-                            await asyncio.sleep(0.8)
-                            waited += 0.8
-                            if await self.ha.get_entity_state(speaker) not in ("playing", "buffering"):
-                                break
-                finally:
-                    await self._restore_speaker_volume(prev_vol)
-                    await self._restore_speaker_media(speaker, prev_media)
-            print(f"LUMEN_TTS_API voice={voice} speaker={speaker or 'none'} play={play_now} len={len(text)}", flush=True)
-            return web.json_response({
-                "ok": True,
-                "media_id": media_id,
-                "media_type": media_type,
-                "speaker": speaker,
-                "voice": voice,
-                "played": play_now,
-            })
+            res = await self.speech.speak(req)
+            return web.json_response(res, status=200 if res.get("ok") else 400)
         except Exception as exc:
-            print(f"LUMEN_TTS_API error={exc}", flush=True)
+            print(f"LUMEN_SPEAK error={exc}", flush=True)
             return web.json_response({"ok": False, "error": str(exc)}, status=502)
+
+    async def handle_tts(self, request: web.Request) -> web.Response:
+        """Self-contained TTS endpoint (delegates to unified SpeechCoordinator for backwards compatibility).
+        Accepts JSON: {text, speaker?, voice?, style_hint?, play?, priority?, contextual?, cache_key?, remember?}
+        """
+        return await self.handle_speak(request)
 
     async def handle_stt(self, request: web.Request) -> web.Response:
         """Self-contained STT endpoint for Home Assistant Assist (stt.lumen).
@@ -492,7 +534,7 @@ class LumenServer:
             return web.json_response({"ok": False, "error": "empty_audio"}, status=400)
 
         # Ignore self-echo when Lumen is actively speaking through the room speaker
-        if self._tts_speaking or time.time() < self._tts_cooldown_until:
+        if self.speech.should_ignore_echo() or self._tts_speaking or time.time() < self._tts_cooldown_until:
             print("LUMEN_STT ignored=self_echo", flush=True)
             return web.json_response({"ok": True, "text": "", "language": language, "ignored": "self_echo"})
 
@@ -663,7 +705,7 @@ class LumenServer:
                 "spoken_via_speaker": False,
                 "user": "voice_enroll",
             })
-        if not req_chat_id and (self._tts_speaking or time.time() < self._tts_cooldown_until):
+        if not req_chat_id and (self.speech.should_ignore_echo() or self._tts_speaking or time.time() < self._tts_cooldown_until):
             print("LUMEN_CONV ignored=self_echo", flush=True)
             return web.json_response({
                 "ok": True,
@@ -698,38 +740,25 @@ class LumenServer:
                 already_announced = bool(res.announced_to_telegram)
                 # If the model already called announce tool directly, don't speak twice
                 if speak_via_speaker and answer and not already_announced:
-                    self._tts_speaking = True
                     t_tts_start = time.monotonic()
                     try:
                         if self.tts_provider == "gemini" and os.path.isdir("/media"):
                             clean_for_tts = strip_markdown_for_tts(answer)
-                            media_id, media_type = await self._synthesize_to_media_source(clean_for_tts)
-                            tts_ms = int((time.monotonic() - t_tts_start) * 1000)
-                            prev_media = await self._snapshot_speaker_media(self.speaker_entity)
-                            await self._pause_speaker_media(prev_media)
-                            prev_vol = await self._apply_speaker_tts_volume()
-                            try:
-                                await self.ha.play_media_url(self.speaker_entity, media_id, media_type=media_type)
-                                spoken_via_speaker = True
-                                print(f"LUMEN_TTS voice={self.tts_voice} target=conversation chars={len(clean_for_tts)} synth_ms={tts_ms}", flush=True)
-                                if prev_vol is not None or prev_media is not None:
-                                    # Wait for TTS playback to complete before restoring previous volume/media
-                                    started = False
-                                    for _ in range(20):
-                                        await asyncio.sleep(0.4)
-                                        if await self.ha.get_entity_state(self.speaker_entity) in ("playing", "buffering"):
-                                            started = True
-                                            break
-                                    if started:
-                                        waited = 0.0
-                                        while waited < 60.0:
-                                            await asyncio.sleep(0.8)
-                                            waited += 0.8
-                                            if await self.ha.get_entity_state(self.speaker_entity) not in ("playing", "buffering"):
-                                                break
-                            finally:
-                                await self._restore_speaker_volume(prev_vol)
-                                await self._restore_speaker_media(self.speaker_entity, prev_media)
+                            sp_res = await self.speech.speak(
+                                SpeechRequest(
+                                    text=clean_for_tts,
+                                    source="conversation",
+                                    priority="normal",
+                                    contextual=False,
+                                    speaker=self.speaker_entity,
+                                    voice=self.tts_voice,
+                                    remember=False,
+                                    allow_while_sleeping=True,
+                                    play=True,
+                                )
+                            )
+                            spoken_via_speaker = bool(sp_res.get("played"))
+                            tts_ms = int(sp_res.get("synth_ms") or ((time.monotonic() - t_tts_start) * 1000))
                         else:
                             ann = await self.ha.announce(answer, allow_while_sleeping=True)
                             spoken_via_speaker = bool(ann.get("ok"))
@@ -740,9 +769,6 @@ class LumenServer:
                             spoken_via_speaker = bool(ann.get("ok"))
                         except Exception as exc2:
                             print(f"LUMEN_CONV announce_err={exc2}", flush=True)
-                    finally:
-                        self._tts_speaking = False
-                        self._tts_cooldown_until = time.time() + 1.5
             except Exception as exc:
                 print(f"LUMEN_CONV error={exc}", flush=True)
                 return web.json_response({
@@ -1742,8 +1768,8 @@ class LumenServer:
             return
         now = time.time()
         for fname in os.listdir(TTS_MEDIA_DIR):
-            if not fname.endswith((".wav", ".mp3")) or fname.startswith("book_"):
-                # Keep generated audiobook chapter MP3s permanently for zero-cost replay & sharing
+            if not fname.endswith((".wav", ".mp3")) or fname.startswith("book_") or fname.startswith("phrase_"):
+                # Keep generated audiobook chapter & cached announcement MP3s permanently
                 continue
             fpath = os.path.join(TTS_MEDIA_DIR, fname)
             try:
@@ -1761,19 +1787,27 @@ class LumenServer:
         text: str,
         style_hint: str = "",
         chat_id: str = "",
+        voice: str = "",
+        cache_key: str = "",
     ) -> tuple[str, str]:
         """Generate TTS audio and return (media_content_id, media_content_type) for HA Cast speaker."""
         assert self.ha is not None and self.brain is not None
+        use_voice = str(voice or self.tts_voice or "Milo").strip()
         if self.tts_provider == "gemini" and os.path.isdir("/media"):
+            os.makedirs(TTS_MEDIA_DIR, exist_ok=True)
+            if cache_key:
+                cfname = phrase_cache_filename(cache_key, text, use_voice, self.tts_model)
+                cpath = os.path.join(TTS_MEDIA_DIR, cfname)
+                if os.path.isfile(cpath) and os.path.getsize(cpath) > 256:
+                    return f"media-source://media_source/local/lumen_tts/{cfname}", "audio/mpeg"
             pcm, sample_rate = await self.brain.synthesize_tts_pcm(
                 text,
-                voice=self.tts_voice,
+                voice=use_voice,
                 style_hint=style_hint,
                 timeout=60,
                 chat_id=chat_id or HOUSEHOLD_CHAT_ID,
             )
             smooth_pcm = fade_pcm_edges(pcm, sample_rate=sample_rate, fade_ms=25)
-            os.makedirs(TTS_MEDIA_DIR, exist_ok=True)
             self._prune_tts_media()
             try:
                 audio_bytes = pcm_to_mp3(smooth_pcm, sample_rate=sample_rate, bitrate="48k", normalize=True)
@@ -1782,7 +1816,10 @@ class LumenServer:
                 print(f"LUMEN_TTS speaker_ffmpeg_fallback_wav err={exc}", flush=True)
                 audio_bytes = pcm_to_wav(smooth_pcm, sample_rate=sample_rate)
                 ext, ctype = "wav", "audio/wav"
-            fname = f"lumen_{int(time.time() * 1000)}_{os.getpid()}.{ext}"
+            if cache_key and ext == "mp3":
+                fname = phrase_cache_filename(cache_key, text, use_voice, self.tts_model)
+            else:
+                fname = f"lumen_{int(time.time() * 1000)}_{os.getpid()}.{ext}"
             fpath = os.path.join(TTS_MEDIA_DIR, fname)
             with open(fpath, "wb") as fh:
                 fh.write(audio_bytes)
@@ -3149,6 +3186,7 @@ def build_app(srv: LumenServer) -> web.Application:
     app.router.add_get("/health", srv.handle_health)
     app.router.add_post("/ask", srv.handle_ask)
     app.router.add_post("/stt", srv.handle_stt)
+    app.router.add_post("/speak", srv.handle_speak)
     app.router.add_post("/tts", srv.handle_tts)
     app.router.add_post("/news/process", srv.handle_news_process)
     app.router.add_post("/text", srv.handle_text)

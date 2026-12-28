@@ -1714,4 +1714,17 @@ class GeminiBrain:
             return ""
         parts = (cands[0].get("content") or {}).get("parts") or []
         text = "".join(p.get("text", "") for p in parts if not p.get("thought")).strip()
+        # Filter non-speech placeholders that LLMs emit for room noise/silence (e.g. "[шум]", "(тиша)")
+        if not text:
+            return ""
+        stripped = re.sub(r"[\[\(（][^\]\)）]{1,40}[\]\)）]", "", text).strip()
+        stripped = re.sub(r"[\s.,!?;:\-–—…\"'`]+", "", stripped)
+        low = stripped.lower()
+        noise_words = {
+            "", "шум", "тиша", "музика", "звук", "пауза", "нерозбірливо",
+            "noise", "silence", "music", "inaudible", "blankaudio", "static",
+            "whisper", "cough", "snore", "backgroundnoise", "none", "n/a",
+        }
+        if low in noise_words or len(stripped) < 2:
+            return ""
         return text
