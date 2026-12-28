@@ -152,6 +152,7 @@ class SpeechCoordinator:
         self.last_spoken_text: str = ""
         self.last_spoken_ts: float = 0.0
         self.last_spoken_source: str = ""
+        self._paused_media: MediaSnapshot | None = None
         self._paused_tv: TvSnapshot | None = None
 
     def should_ignore_echo(self) -> bool:
@@ -199,6 +200,8 @@ class SpeechCoordinator:
                 await asyncio.sleep(0.15)
                 if await ha.get_entity_state(snap.entity_id) not in ("playing", "buffering"):
                     break
+            # Let Cast audio buffer drain before raising TTS volume (prevents radio volume spike)
+            await asyncio.sleep(0.55)
         except Exception as exc:
             print(f"LUMEN_SPEECH media_pause_err target={snap.entity_id} err={exc}", flush=True)
 
@@ -311,10 +314,10 @@ class SpeechCoordinator:
 
         async with self._lock:
             final_text = raw_text
-            snap: MediaSnapshot | None = None
+            snap: MediaSnapshot | None = self._paused_media
             tv_snap: TvSnapshot | None = self._paused_tv
             if req.play and speaker:
-                if not req.skip_media_restore:
+                if snap is None:
                     snap = await self.snapshot_media(speaker)
                 if tv_snap is None:
                     tv_snap = await self.snapshot_tv()
@@ -364,7 +367,8 @@ class SpeechCoordinator:
                 prev_vol: float | None = None
                 try:
                     # 1. Pause active media and TV FIRST so volume change never spikes audio!
-                    await self.pause_media(snap)
+                    if self._paused_media is None:
+                        await self.pause_media(snap)
                     if self._paused_tv is None:
                         await self.pause_tv(tv_snap)
                     # 2. Apply target volume
@@ -392,11 +396,13 @@ class SpeechCoordinator:
                     if self._restore_volume_fn is not None:
                         await self._restore_volume_fn(prev_vol)
                     # 6. Restore previous radio/group or audiobook (with seek!) and TV
-                    await self.restore_media(snap)
                     if req.skip_media_restore:
+                        self._paused_media = snap
                         self._paused_tv = tv_snap
                     else:
+                        await self.restore_media(snap)
                         await self.restore_tv(tv_snap)
+                        self._paused_media = None
                         self._paused_tv = None
                     self.is_speaking = False
                     self.cooldown_until = time.time() + 1.5
