@@ -104,6 +104,12 @@ class MediaSnapshot:
     duration: float = 0.0
 
 
+@dataclass
+class TvSnapshot:
+    entity_id: str
+    action: str  # "pause" or "mute"
+
+
 class SpeechCoordinator:
     """Serializes speaker announcements with media arbitration, caching, and echo guard."""
 
@@ -115,6 +121,8 @@ class SpeechCoordinator:
         storage: Any,
         speaker_entity: str,
         speaker_group_entity: str = "",
+        tv_entity: str = "",
+        tv_remote_entity: str = "",
         tts_voice: str = "Milo",
         tts_model: str = "gemini-3.8-flash-lite-tts",
         media_dir: str = "/media/lumen_tts",
@@ -128,6 +136,8 @@ class SpeechCoordinator:
         self.storage = storage
         self.speaker_entity = speaker_entity
         self.speaker_group_entity = speaker_group_entity
+        self.tv_entity = tv_entity
+        self.tv_remote_entity = tv_remote_entity
         self.tts_voice = tts_voice
         self.tts_model = tts_model
         self.media_dir = media_dir
@@ -142,6 +152,7 @@ class SpeechCoordinator:
         self.last_spoken_text: str = ""
         self.last_spoken_ts: float = 0.0
         self.last_spoken_source: str = ""
+        self._paused_tv: TvSnapshot | None = None
 
     def should_ignore_echo(self) -> bool:
         return bool(self.is_speaking or time.time() < self.cooldown_until)
@@ -220,6 +231,64 @@ class SpeechCoordinator:
             return f"media-source://media_source/local/lumen_tts/{fname}", "audio/mpeg"
         return None
 
+    async def snapshot_tv(self) -> TvSnapshot | None:
+        ha = self._ha_getter()
+        if not ha or not (self.tv_entity or self.tv_remote_entity):
+            return None
+        try:
+            st_tv, attrs_tv = ("unknown", {})
+            st_rem, attrs_rem = ("unknown", {})
+            if self.tv_entity:
+                st_tv, attrs_tv = await ha.get_entity_attrs(self.tv_entity)
+            if self.tv_remote_entity:
+                st_rem, attrs_rem = await ha.get_entity_attrs(self.tv_remote_entity)
+        except Exception as exc:
+            print(f"LUMEN_SPEECH tv_save_err={exc}", flush=True)
+            return None
+
+        rem_alive = bool(self.tv_remote_entity) and st_rem not in ("unknown", "unavailable", "off", "standby")
+        control_target = self.tv_remote_entity if rem_alive else (self.tv_entity or self.tv_remote_entity)
+        if not control_target:
+            return None
+
+        is_playing = st_tv in ("playing", "buffering") or st_rem in ("playing", "buffering")
+        is_on = is_playing or st_tv in ("on", "paused", "idle") or rem_alive
+        was_muted = bool(attrs_rem.get("is_volume_muted")) if rem_alive else bool(attrs_tv.get("is_volume_muted"))
+
+        if is_playing:
+            print(f"LUMEN_SPEECH tv_saved target={control_target} action=pause", flush=True)
+            return TvSnapshot(entity_id=control_target, action="pause")
+        if is_on and not was_muted:
+            print(f"LUMEN_SPEECH tv_saved target={control_target} action=mute", flush=True)
+            return TvSnapshot(entity_id=control_target, action="mute")
+        return None
+
+    async def pause_tv(self, tv_snap: TvSnapshot | None) -> None:
+        ha = self._ha_getter()
+        if not ha or not tv_snap:
+            return
+        try:
+            if tv_snap.action == "pause":
+                await ha.pause_media(tv_snap.entity_id)
+            else:
+                await ha.set_mute(tv_snap.entity_id, True)
+            print(f"LUMEN_SPEECH tv_suspended target={tv_snap.entity_id} action={tv_snap.action}", flush=True)
+        except Exception as exc:
+            print(f"LUMEN_SPEECH tv_pause_err target={tv_snap.entity_id} err={exc}", flush=True)
+
+    async def restore_tv(self, tv_snap: TvSnapshot | None) -> None:
+        ha = self._ha_getter()
+        if not ha or not tv_snap:
+            return
+        try:
+            if tv_snap.action == "pause":
+                await ha.resume_media(tv_snap.entity_id)
+            else:
+                await ha.set_mute(tv_snap.entity_id, False)
+            print(f"LUMEN_SPEECH tv_restored target={tv_snap.entity_id} action={tv_snap.action}", flush=True)
+        except Exception as exc:
+            print(f"LUMEN_SPEECH tv_restore_err target={tv_snap.entity_id} err={exc}", flush=True)
+
     async def speak(self, req: SpeechRequest) -> dict[str, Any]:
         t0 = time.monotonic()
         prio = normalize_priority(req.priority)
@@ -243,8 +312,12 @@ class SpeechCoordinator:
         async with self._lock:
             final_text = raw_text
             snap: MediaSnapshot | None = None
-            if req.play and speaker and not req.skip_media_restore:
-                snap = await self.snapshot_media(speaker)
+            tv_snap: TvSnapshot | None = self._paused_tv
+            if req.play and speaker:
+                if not req.skip_media_restore:
+                    snap = await self.snapshot_media(speaker)
+                if tv_snap is None:
+                    tv_snap = await self.snapshot_tv()
 
             # Optional contextual rewrite (skipped for critical alerts so they stay instant!)
             if req.contextual and prio != "critical" and self._rewrite_fn is not None:
@@ -290,8 +363,10 @@ class SpeechCoordinator:
                 self.is_speaking = True
                 prev_vol: float | None = None
                 try:
-                    # 1. Pause active media FIRST so volume change never spikes radio!
+                    # 1. Pause active media and TV FIRST so volume change never spikes audio!
                     await self.pause_media(snap)
+                    if self._paused_tv is None:
+                        await self.pause_tv(tv_snap)
                     # 2. Apply target volume
                     if self._apply_volume_fn is not None:
                         prev_vol = await self._apply_volume_fn(speaker, prio)
@@ -316,8 +391,13 @@ class SpeechCoordinator:
                     # 5. Restore quiet volume FIRST
                     if self._restore_volume_fn is not None:
                         await self._restore_volume_fn(prev_vol)
-                    # 6. Restore previous radio/group or audiobook (with seek!)
+                    # 6. Restore previous radio/group or audiobook (with seek!) and TV
                     await self.restore_media(snap)
+                    if req.skip_media_restore:
+                        self._paused_tv = tv_snap
+                    else:
+                        await self.restore_tv(tv_snap)
+                        self._paused_tv = None
                     self.is_speaking = False
                     self.cooldown_until = time.time() + 1.5
 

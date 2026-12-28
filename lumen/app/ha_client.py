@@ -194,6 +194,22 @@ class HaClient:
             timeout=10,
         )
 
+    async def resume_media(self, entity_id: str) -> None:
+        await self.rest(
+            "POST",
+            "/services/media_player/media_play",
+            {"entity_id": str(entity_id)},
+            timeout=10,
+        )
+
+    async def set_mute(self, entity_id: str, is_muted: bool) -> None:
+        await self.rest(
+            "POST",
+            "/services/media_player/volume_mute",
+            {"entity_id": str(entity_id), "is_volume_muted": bool(is_muted)},
+            timeout=10,
+        )
+
     async def seek_media(self, entity_id: str, seek_position: float) -> None:
         await self.rest(
             "POST",

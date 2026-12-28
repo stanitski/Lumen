@@ -195,6 +195,8 @@ class LumenServer:
         self._book_stop_events: dict[str, asyncio.Event] = {}
         self.speaker_entity = str(cfg.get("speaker_entity") or DEFAULT_SPEAKER).strip()
         self.speaker_group_entity = str(cfg.get("speaker_group_entity") or "").strip()
+        self.tv_entity = str(cfg.get("tv_entity") or "").strip()
+        self.tv_remote_entity = str(cfg.get("tv_remote_entity") or "").strip()
         self.book_tts_engine = str(cfg.get("book_tts_engine") or TTS_ENGINE_ID).strip()
         self.tts_provider = str(cfg.get("tts_provider") or "gemini").strip().lower()
         self.tts_model = str(cfg.get("tts_model") or "gemini-3.8-flash-lite-tts").strip()
@@ -232,6 +234,8 @@ class LumenServer:
             storage=self.storage,
             speaker_entity=self.speaker_entity,
             speaker_group_entity=self.speaker_group_entity,
+            tv_entity=self.tv_entity,
+            tv_remote_entity=self.tv_remote_entity,
             tts_voice=self.tts_voice,
             tts_model=self.tts_model,
             media_dir=TTS_MEDIA_DIR,
