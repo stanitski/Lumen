@@ -257,6 +257,17 @@ class LumenStorage:
                     cached_tokens INTEGER NOT NULL DEFAULT 0,
                     PRIMARY KEY (day, chat_id, model)
                 );
+                CREATE TABLE IF NOT EXISTS token_usage_by_category (
+                    day TEXT NOT NULL,
+                    category TEXT NOT NULL,
+                    model TEXT NOT NULL,
+                    calls INTEGER NOT NULL DEFAULT 0,
+                    prompt_tokens INTEGER NOT NULL DEFAULT 0,
+                    output_tokens INTEGER NOT NULL DEFAULT 0,
+                    thought_tokens INTEGER NOT NULL DEFAULT 0,
+                    cached_tokens INTEGER NOT NULL DEFAULT 0,
+                    PRIMARY KEY (day, category, model)
+                );
                 """
             )
 
@@ -933,10 +944,16 @@ class LumenStorage:
         cached_tokens: int = 0,
         chat_id: str = "",
         day: str | None = None,
+        category: str = "chat",
     ) -> None:
         d = day or datetime.now(timezone.utc).strftime("%Y-%m-%d")
         cid = str(chat_id or self.owner_chat_id or HOUSEHOLD_CHAT_ID).strip()[:64]
         m = str(model or "unknown").strip()[:80]
+        cat = str(category or "chat").strip().lower()[:32] or "chat"
+        p_tok = max(0, int(prompt_tokens))
+        o_tok = max(0, int(output_tokens))
+        t_tok = max(0, int(thought_tokens))
+        c_tok = max(0, int(cached_tokens))
         with self._conn() as conn:
             conn.execute(
                 """
@@ -949,15 +966,20 @@ class LumenStorage:
                     thought_tokens = thought_tokens + excluded.thought_tokens,
                     cached_tokens = cached_tokens + excluded.cached_tokens
                 """,
-                (
-                    d,
-                    cid,
-                    m,
-                    max(0, int(prompt_tokens)),
-                    max(0, int(output_tokens)),
-                    max(0, int(thought_tokens)),
-                    max(0, int(cached_tokens)),
-                ),
+                (d, cid, m, p_tok, o_tok, t_tok, c_tok),
+            )
+            conn.execute(
+                """
+                INSERT INTO token_usage_by_category(day, category, model, calls, prompt_tokens, output_tokens, thought_tokens, cached_tokens)
+                VALUES (?, ?, ?, 1, ?, ?, ?, ?)
+                ON CONFLICT(day, category, model) DO UPDATE SET
+                    calls = calls + 1,
+                    prompt_tokens = prompt_tokens + excluded.prompt_tokens,
+                    output_tokens = output_tokens + excluded.output_tokens,
+                    thought_tokens = thought_tokens + excluded.thought_tokens,
+                    cached_tokens = cached_tokens + excluded.cached_tokens
+                """,
+                (d, cat, m, p_tok, o_tok, t_tok, c_tok),
             )
 
     def get_token_usage_summary(self, day: str | None = None, days: int = 7) -> dict[str, Any]:
@@ -1016,6 +1038,29 @@ class LumenStorage:
                 """,
                 (month_prefix, target_day),
             ).fetchall()
+            today_by_category = conn.execute(
+                """
+                SELECT category, model, calls, prompt_tokens, output_tokens, thought_tokens, cached_tokens
+                FROM token_usage_by_category WHERE day = ?
+                ORDER BY category ASC, prompt_tokens DESC
+                """,
+                (target_day,),
+            ).fetchall()
+            month_by_category = conn.execute(
+                """
+                SELECT category, model,
+                       SUM(calls) AS calls,
+                       SUM(prompt_tokens) AS prompt_tokens,
+                       SUM(output_tokens) AS output_tokens,
+                       SUM(thought_tokens) AS thought_tokens,
+                       SUM(cached_tokens) AS cached_tokens
+                FROM token_usage_by_category
+                WHERE day >= ? AND day <= ?
+                GROUP BY category, model
+                ORDER BY category ASC, prompt_tokens DESC
+                """,
+                (month_prefix, target_day),
+            ).fetchall()
         return {
             "day": target_day,
             "month": target_day[:7],
@@ -1023,6 +1068,8 @@ class LumenStorage:
             "today_by_user": [dict(r) for r in today_by_user],
             "last_days": [dict(r) for r in recent_rows],
             "month_by_user": [dict(r) for r in month_by_user],
+            "today_by_category": [dict(r) for r in today_by_category],
+            "month_by_category": [dict(r) for r in month_by_category],
             "days": int(days),
         }
 

@@ -39,7 +39,7 @@ from .events import (
     resolve_event_priority,
     resolve_instant_phrase,
 )
-from .gemini import GeminiBrain, format_local_ts
+from .gemini import GeminiBrain, TOKEN_CATEGORY, format_local_ts
 from .ha_client import HaClient
 from .i18n import cap_label, load_guide_text, normalize_lang, t
 from .silpo_mcp import SilpoMcpClient
@@ -495,7 +495,14 @@ class LumenServer:
             skip_media_restore=bool(payload.get("skip_media_restore", False)),
         )
         try:
-            res = await self.speech.speak(req)
+            src_low = req.source.lower()
+            ck_low = req.cache_key.lower()
+            cat = "books" if ("book" in src_low or "book" in ck_low) else ("news" if "news" in src_low else "events")
+            tok = TOKEN_CATEGORY.set(cat)
+            try:
+                res = await self.speech.speak(req)
+            finally:
+                TOKEN_CATEGORY.reset(tok)
             return web.json_response(res, status=200 if res.get("ok") else 400)
         except Exception as exc:
             print(f"LUMEN_SPEAK error={exc}", flush=True)
@@ -715,6 +722,8 @@ class LumenServer:
             if article_text:
                 fetched_chars = len(article_text)
                 prompt = f"{prompt}\n\nТекст статті:\n{article_text}"
+        ask_cat = "news" if "news" in task_name.lower() else "events"
+        ask_tok = TOKEN_CATEGORY.set(ask_cat)
         try:
             res = await self.brain.ask_lightweight(
                 prompt=prompt,
@@ -734,6 +743,8 @@ class LumenServer:
         except Exception as exc:
             print(f"LUMEN_ASK error task={task_name or 'general'} err={exc}", flush=True)
             return web.json_response({"ok": False, "error": str(exc)}, status=502)
+        finally:
+            TOKEN_CATEGORY.reset(ask_tok)
 
     async def handle_text(self, request: web.Request) -> web.Response:
         """Lightweight single-turn text endpoint for HA scripts (flash-lite, no history/tools)."""
@@ -834,19 +845,23 @@ class LumenServer:
                     try:
                         if self.tts_provider == "gemini" and os.path.isdir("/media"):
                             clean_for_tts = strip_markdown_for_tts(answer)
-                            sp_res = await self.speech.speak(
-                                SpeechRequest(
-                                    text=clean_for_tts,
-                                    source="conversation",
-                                    priority="normal",
-                                    contextual=False,
-                                    speaker=self.speaker_entity,
-                                    voice=self.tts_voice,
-                                    remember=False,
-                                    allow_while_sleeping=True,
-                                    play=True,
+                            v_tok = TOKEN_CATEGORY.set("voice")
+                            try:
+                                sp_res = await self.speech.speak(
+                                    SpeechRequest(
+                                        text=clean_for_tts,
+                                        source="conversation",
+                                        priority="normal",
+                                        contextual=False,
+                                        speaker=self.speaker_entity,
+                                        voice=self.tts_voice,
+                                        remember=False,
+                                        allow_while_sleeping=True,
+                                        play=True,
+                                    )
                                 )
-                            )
+                            finally:
+                                TOKEN_CATEGORY.reset(v_tok)
                             spoken_via_speaker = bool(sp_res.get("played"))
                             tts_ms = int(sp_res.get("synth_ms") or ((time.monotonic() - t_tts_start) * 1000))
                         else:
@@ -1015,38 +1030,42 @@ class LumenServer:
             lang=self.language,
         )
         t0 = time.monotonic()
-        async with self._get_lock(HOUSEHOLD_CHAT_ID):
-            try:
-                res = await self.brain.chat(user, prompt)
-                answer = (res.text or "").strip()
-            except Exception as exc:
-                print(f"LUMEN_EVENT think_err event={event_name} err={exc}", flush=True)
+        ev_tok = TOKEN_CATEGORY.set("events")
+        try:
+            async with self._get_lock(HOUSEHOLD_CHAT_ID):
+                try:
+                    res = await self.brain.chat(user, prompt)
+                    answer = (res.text or "").strip()
+                except Exception as exc:
+                    print(f"LUMEN_EVENT think_err event={event_name} err={exc}", flush=True)
+                    return
+
+            llm_ms = int((time.monotonic() - t0) * 1000)
+            if is_silent_reply(answer):
+                print(f"LUMEN_EVENT silent event={event_name} llm_ms={llm_ms}", flush=True)
                 return
 
-        llm_ms = int((time.monotonic() - t0) * 1000)
-        if is_silent_reply(answer):
-            print(f"LUMEN_EVENT silent event={event_name} llm_ms={llm_ms}", flush=True)
-            return
+            clean_answer = strip_markdown_for_tts(answer)
+            if not clean_answer:
+                print(f"LUMEN_EVENT empty_after_strip event={event_name} llm_ms={llm_ms}", flush=True)
+                return
 
-        clean_answer = strip_markdown_for_tts(answer)
-        if not clean_answer:
-            print(f"LUMEN_EVENT empty_after_strip event={event_name} llm_ms={llm_ms}", flush=True)
-            return
-
-        print(f"LUMEN_EVENT speak event={event_name} llm_ms={llm_ms} len={len(clean_answer)}", flush=True)
-        try:
-            await self.speech.speak(
-                SpeechRequest(
-                    text=clean_answer,
-                    source=event_name,
-                    priority=priority,
-                    allow_while_sleeping=is_critical,
-                    remember=True,
-                    play=True,
+            print(f"LUMEN_EVENT speak event={event_name} llm_ms={llm_ms} len={len(clean_answer)}", flush=True)
+            try:
+                await self.speech.speak(
+                    SpeechRequest(
+                        text=clean_answer,
+                        source=event_name,
+                        priority=priority,
+                        allow_while_sleeping=is_critical,
+                        remember=True,
+                        play=True,
+                    )
                 )
-            )
-        except Exception as exc:
-            print(f"LUMEN_EVENT speak_err event={event_name} err={exc}", flush=True)
+            except Exception as exc:
+                print(f"LUMEN_EVENT speak_err event={event_name} err={exc}", flush=True)
+        finally:
+            TOKEN_CATEGORY.reset(ev_tok)
 
         # Ensure any media/radio started during event tool-calling plays AFTER the brief finishes
         media_calls = getattr(res, "media_calls", None) or []
@@ -2213,7 +2232,11 @@ class LumenServer:
         for ch in chunks:
             if stop_ev.is_set():
                 return cache_name, b"", 0, "mp3", "audio/mpeg", False
-            pcm_chunk, sr = await self.brain.synthesize_tts_pcm(ch, voice=self.tts_voice, timeout=60, chat_id=chat_id)
+            b_tok = TOKEN_CATEGORY.set("books")
+            try:
+                pcm_chunk, sr = await self.brain.synthesize_tts_pcm(ch, voice=self.tts_voice, timeout=60, chat_id=chat_id)
+            finally:
+                TOKEN_CATEGORY.reset(b_tok)
             sample_rate = sr or sample_rate
             if pcm_chunk:
                 pcm_parts.append(pcm_chunk)
@@ -2854,6 +2877,42 @@ class LumenServer:
                 total_m += u_cost
                 lines.append(f"• {escape_html(self._user_label(cid))}: in {u_in:,} | out {u_out:,} (~${u_cost:.2f})")
             lines.append(t("tokens.total_month", lang, month=escape_html(month_str), cost=total_m))
+
+        month_c = summary.get("month_by_category") or []
+        today_c = summary.get("today_by_category") or []
+        if month_c:
+            cat_labels = {
+                "books": "Аудіокниги",
+                "news": "Новини",
+                "events": "Події дому",
+                "voice": "Голос (колонка)",
+                "chat": "Чат / інше",
+            } if lang == "uk" else {
+                "books": "Audiobooks",
+                "news": "News",
+                "events": "Home events",
+                "voice": "Voice (speaker)",
+                "chat": "Chat / other",
+            }
+            m_map: dict[str, float] = {}
+            for r in month_c:
+                cat = str(r.get("category") or "chat")
+                m_map[cat] = m_map.get(cat, 0.0) + self._estimate_usage_cost_usd(r, month_str=month_str)
+            t_map: dict[str, float] = {}
+            for r in today_c:
+                cat = str(r.get("category") or "chat")
+                t_map[cat] = t_map.get(cat, 0.0) + self._estimate_usage_cost_usd(r, month_str=month_str)
+            hdr = (
+                f"\nЗа місяць ({escape_html(month_str)}) по категоріях (сьогодні):"
+                if lang == "uk"
+                else f"\nMonth ({escape_html(month_str)}) by category (today):"
+            )
+            lines.append(hdr)
+            for cat, m_cost in sorted(m_map.items(), key=lambda kv: kv[1], reverse=True):
+                t_cost = t_map.get(cat, 0.0)
+                lbl = cat_labels.get(cat, cat)
+                today_lbl = f"сьогодні ~${t_cost:.3f}" if lang == "uk" else f"today ~${t_cost:.3f}"
+                lines.append(f"• {escape_html(lbl)}: ~${m_cost:.2f} ({today_lbl})")
 
         recent = summary.get("last_days") or []
         if recent:

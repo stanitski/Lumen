@@ -2,9 +2,12 @@
 from __future__ import annotations
 
 import base64
+import contextvars
 import json
 import re
 import time
+
+TOKEN_CATEGORY: contextvars.ContextVar[str] = contextvars.ContextVar("lumen_token_category", default="chat")
 from dataclasses import dataclass
 from datetime import datetime
 from typing import Any
@@ -763,6 +766,7 @@ class GeminiBrain:
                     thought_tokens=int(usage.get("thoughtsTokenCount") or 0),
                     cached_tokens=int(usage.get("cachedContentTokenCount") or 0),
                     chat_id=chat_id,
+                    category=TOKEN_CATEGORY.get(),
                 )
             except Exception as exc:
                 print(f"LUMEN_USAGE record_err={exc}", flush=True)
@@ -1619,6 +1623,13 @@ class GeminiBrain:
         )
 
     async def process_news(self, title: str, description: str, link: str = "") -> dict[str, Any]:
+        tok = TOKEN_CATEGORY.set("news")
+        try:
+            return await self._process_news_inner(title, description, link)
+        finally:
+            TOKEN_CATEGORY.reset(tok)
+
+    async def _process_news_inner(self, title: str, description: str, link: str = "") -> dict[str, Any]:
         user_msg = f"Заголовок: {title}\nОпис: {description}\nПосилання: {link}"
         body = {
             "systemInstruction": {"parts": [{"text": NEWS_PROMPT}]},
@@ -1729,12 +1740,16 @@ class GeminiBrain:
                 "maxOutputTokens": 256,
             },
         }
-        data = await self._generate(
-            self.news_model,
-            body,
-            timeout=25,
-            chat_id=chat_id or HOUSEHOLD_CHAT_ID,
-        )
+        tok = TOKEN_CATEGORY.set("voice")
+        try:
+            data = await self._generate(
+                self.news_model,
+                body,
+                timeout=25,
+                chat_id=chat_id or HOUSEHOLD_CHAT_ID,
+            )
+        finally:
+            TOKEN_CATEGORY.reset(tok)
         cands = data.get("candidates") or []
         if not cands:
             return ""
