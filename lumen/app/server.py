@@ -1108,7 +1108,7 @@ class LumenServer:
                 print(f"LUMEN_EVENT tg_err event={event_name} err={exc}", flush=True)
 
     async def handle_connector(self, request: web.Request) -> web.Response:
-        """Channel for Home Assistant automations (script.ask_lumen) -> household-automation context."""
+        """Channel for Home Assistant voice/connector requests -> household-automation context."""
         try:
             payload = await request.json()
         except Exception:
@@ -1139,7 +1139,7 @@ class LumenServer:
                 await self.speech.speak(
                     SpeechRequest(
                         text=clean_answer,
-                        source="ask_lumen",
+                        source="connector",
                         priority="normal",
                         remember=True,
                         play=True,
@@ -3362,7 +3362,7 @@ class LumenServer:
                     auth = await ws.receive_json()
                     if auth.get("type") != "auth_ok":
                         raise RuntimeError("WS auth failed")
-                    await ws.send_json({"id": 1, "type": "subscribe_events", "event_type": "lux_notify"})
+                    await ws.send_json({"id": 1, "type": "subscribe_events", "event_type": "lumen_notify"})
                     async for raw in ws:
                         if raw.type != aiohttp.WSMsgType.TEXT:
                             continue

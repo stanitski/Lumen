@@ -743,15 +743,6 @@ class HaClient:
             "delivered_to_telegram": not anyone_home,
         }
 
-    async def send_callback(self, webhook_id: str, payload: dict[str, Any]) -> None:
-        url = f"{self.base_url}/webhook/{webhook_id}"
-        async with self.session.post(
-            url, headers=self._headers, json=payload, timeout=aiohttp.ClientTimeout(total=15)
-        ) as resp:
-            if resp.status < 200 or resp.status >= 300:
-                txt = await resp.text()
-                raise RuntimeError(f"HA callback webhook HTTP {resp.status}: {txt[:200]}")
-
     async def get_camera_snapshot(self, entity_id: str, user: UserProfile | None = None) -> tuple[bytes, str]:
         eid = str(entity_id or "").strip()
         if not eid.startswith("camera."):
