@@ -1440,6 +1440,9 @@ class LumenServer:
         assert self.tg_bot is not None
         parts = data.split(":")
         action = parts[1] if len(parts) > 1 else ""
+        if action == "noop":
+            await self.tg_bot.answer_callback_query(cb_id)
+            return
         if action == "list":
             txt, kb = self._build_users_list()
             if msg_id:
@@ -1955,21 +1958,35 @@ class LumenServer:
         book_id: int,
         include_delete: bool = False,
         chapter_num: int | None = None,
+        total_chapters: int = 0,
     ) -> dict[str, Any]:
         lang = self._user_lang(user)
-        if chapter_num is None:
+        if chapter_num is None or total_chapters == 0:
             try:
                 viewer_id = self._effective_book_owner_id(user)
-                book = self.storage.get_book(book_id, viewer_id=viewer_id)
-                chapter_num = self._book_next_chapter_num(book)
+                book = self.storage.get_book(book_id, viewer_chat_id=viewer_id)
+                if chapter_num is None:
+                    chapter_num = self._book_next_chapter_num(book)
+                if total_chapters == 0 and book:
+                    total_chapters = len(book.get("chapters") or [])
             except Exception:
-                chapter_num = 1
+                if chapter_num is None:
+                    chapter_num = 1
         rows: list[list[dict[str, str]]] = []
         play_row: list[dict[str, str]] = []
         if user.has_cap("ha_announce") or user.is_system:
             play_row.append({"text": t("book.btn_speaker", lang, chapter=chapter_num), "callback_data": f"lumen_book:speaker:{book_id}"})
         play_row.append({"text": t("book.btn_telegram", lang, chapter=chapter_num), "callback_data": f"lumen_book:telegram:{book_id}"})
         rows.append(play_row)
+        if total_chapters > 1:
+            prev_ch = max(1, chapter_num - 1)
+            next_ch = min(total_chapters, chapter_num + 1)
+            ch_lbl = f"Глава {chapter_num}/{total_chapters}" if lang == "uk" else f"Ch. {chapter_num}/{total_chapters}"
+            rows.append([
+                {"text": "◀️", "callback_data": f"lumen_book:ch:{book_id}:{prev_ch}"},
+                {"text": ch_lbl, "callback_data": "lumen_book:noop"},
+                {"text": "▶️", "callback_data": f"lumen_book:ch:{book_id}:{next_ch}"},
+            ])
         if self.book_tts_url:
             mode = self._get_book_tts_mode(book_id)
             mode_label = "🎭 Студія" if mode == "studio" else "📖 Диктор"
@@ -1983,6 +2000,7 @@ class LumenServer:
     def _build_book_card(self, user: UserProfile, book: dict[str, Any]) -> tuple[str, dict[str, Any]]:
         lang = self._user_lang(user)
         au = f"\n{escape_html(book['author'])}" if book.get("author") else ""
+        chapters = book.get("chapters") or []
         text = (
             f"📖 <b>{escape_html(book['title'])}</b>{au}\n"
             f"{self._book_progress_line(book, lang=lang)}"
@@ -1993,6 +2011,7 @@ class LumenServer:
             int(book["id"]),
             include_delete=can_del,
             chapter_num=self._book_next_chapter_num(book),
+            total_chapters=len(chapters),
         )
         kb["inline_keyboard"].append([{"text": t("book.btn_back_list", lang), "callback_data": "lumen_book:list"}])
         return text, kb
@@ -2666,6 +2685,9 @@ class LumenServer:
             return
         parts = data.split(":")
         action = parts[1] if len(parts) > 1 else ""
+        if action == "noop":
+            await self.tg_bot.answer_callback_query(cb_id)
+            return
         if action == "list":
             txt, kb = self._build_books_overview(user)
             await self.tg_bot.answer_callback_query(cb_id)
@@ -2694,6 +2716,25 @@ class LumenServer:
             label = "🎭 Студія" if new_mode == "studio" else "📖 Диктор"
             txt, kb = self._build_book_card(user, book)
             await self.tg_bot.answer_callback_query(cb_id, f"Режим: {label}")
+            if msg_id:
+                await self.tg_bot.edit_message_text(chat_id, msg_id, txt, reply_markup=kb)
+            return
+
+        if action == "ch":
+            chapters = book.get("chapters") or []
+            if not chapters:
+                await self.tg_bot.answer_callback_query(cb_id, "Немає списку глав")
+                return
+            try:
+                target_num = max(1, min(len(chapters), int(parts[3])))
+            except (IndexError, ValueError):
+                await self.tg_bot.answer_callback_query(cb_id, "Некоректний номер глави")
+                return
+            target_off = max(0, int(chapters[target_num - 1].get("start") or 0))
+            viewer_id = self._effective_book_owner_id(user)
+            updated = self.storage.update_book_progress(bid, target_off, save_prev=True, viewer_chat_id=viewer_id) or book
+            txt, kb = self._build_book_card(user, updated)
+            await self.tg_bot.answer_callback_query(cb_id, f"Глава {target_num}/{len(chapters)}")
             if msg_id:
                 await self.tg_bot.edit_message_text(chat_id, msg_id, txt, reply_markup=kb)
             return
