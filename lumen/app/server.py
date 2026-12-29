@@ -198,6 +198,9 @@ class LumenServer:
         self.tv_entity = str(cfg.get("tv_entity") or "").strip()
         self.tv_remote_entity = str(cfg.get("tv_remote_entity") or "").strip()
         self.book_tts_engine = str(cfg.get("book_tts_engine") or TTS_ENGINE_ID).strip()
+        self.book_tts_url = str(cfg.get("book_tts_url") or "").strip().rstrip("/")
+        self.book_tts_voice = str(cfg.get("book_tts_voice") or "mykyta").strip() or "mykyta"
+        self.book_tts_wake_entity = str(cfg.get("book_tts_wake_entity") or "").strip()
         self.tts_provider = str(cfg.get("tts_provider") or "gemini").strip().lower()
         self.tts_model = str(cfg.get("tts_model") or "gemini-3.8-flash-lite-tts").strip()
         saved_tts_voice = ""
@@ -1967,6 +1970,10 @@ class LumenServer:
             play_row.append({"text": t("book.btn_speaker", lang, chapter=chapter_num), "callback_data": f"lumen_book:speaker:{book_id}"})
         play_row.append({"text": t("book.btn_telegram", lang, chapter=chapter_num), "callback_data": f"lumen_book:telegram:{book_id}"})
         rows.append(play_row)
+        if self.book_tts_url:
+            mode = self._get_book_tts_mode(book_id)
+            mode_label = "🎭 Студія" if mode == "studio" else "📖 Диктор"
+            rows.append([{"text": mode_label, "callback_data": f"lumen_book:tts:{book_id}"}])
         util_row: list[dict[str, str]] = [{"text": t("book.btn_stop", lang), "callback_data": f"lumen_book:stop:{book_id}"}]
         if include_delete:
             util_row.append({"text": t("book.btn_delete", lang), "callback_data": f"lumen_book:delete:{book_id}"})
@@ -2133,9 +2140,74 @@ class LumenServer:
             except OSError:
                 pass
 
+    def _get_book_tts_mode(self, book_id: int) -> str:
+        if not self.book_tts_url:
+            return "studio"
+        try:
+            val = str(self.storage.get_kv(f"book_tts_mode:{int(book_id)}", "studio") or "studio").strip().lower()
+        except Exception:
+            val = "studio"
+        return "narrator" if val == "narrator" else "studio"
+
+    def _toggle_book_tts_mode(self, book_id: int) -> str:
+        new_mode = "narrator" if self._get_book_tts_mode(book_id) == "studio" else "studio"
+        try:
+            self.storage.set_kv(f"book_tts_mode:{int(book_id)}", new_mode)
+        except Exception:
+            pass
+        return new_mode
+
     def _book_cache_filename(self, book_id: int, start_off: int, end_off: int) -> str:
+        mode = self._get_book_tts_mode(book_id)
+        if mode == "narrator":
+            safe_voice = re.sub(r"[^\w\-]+", "", self.book_tts_voice) or "narrator"
+            return f"book_{int(book_id)}_{int(start_off)}_{int(end_off)}_narrator_{safe_voice}.mp3"
         safe_voice = re.sub(r"[^\w\-]+", "", self.tts_voice) or "default"
         return f"book_{int(book_id)}_{int(start_off)}_{int(end_off)}_{safe_voice}.mp3"
+
+    async def _ensure_local_tts_ready(self) -> None:
+        assert self.session is not None
+        health_url = f"{self.book_tts_url}/health"
+        try:
+            async with self.session.get(health_url, timeout=aiohttp.ClientTimeout(total=3)) as resp:
+                if resp.status == 200:
+                    return
+        except Exception:
+            pass
+        if not self.book_tts_wake_entity or self.ha is None:
+            raise RuntimeError(f"Локальний TTS ({self.book_tts_url}) недоступний.")
+        print(f"LUMEN_BOOK local_tts waking={self.book_tts_wake_entity}", flush=True)
+        try:
+            domain = self.book_tts_wake_entity.split(".", 1)[0]
+            action = "press" if domain == "button" else "turn_on"
+            await self.ha.rest("POST", f"/services/{domain}/{action}", {"entity_id": self.book_tts_wake_entity}, timeout=10)
+        except Exception as exc:
+            print(f"LUMEN_BOOK wake_err={exc}", flush=True)
+        for _ in range(18):
+            await asyncio.sleep(2.5)
+            try:
+                async with self.session.get(health_url, timeout=aiohttp.ClientTimeout(total=3)) as resp:
+                    if resp.status == 200:
+                        return
+            except Exception:
+                continue
+        raise RuntimeError(f"Локальний TTS не прокинувся за 45 с ({self.book_tts_url}).")
+
+    async def _synth_chunk_local_tts(self, text: str) -> tuple[bytes, int]:
+        assert self.session is not None
+        from .book_reader import extract_pcm_from_wav_or_raw
+        async with self.session.post(
+            f"{self.book_tts_url}/tts",
+            json={"text": text, "voice": self.book_tts_voice},
+            timeout=aiohttp.ClientTimeout(total=120),
+        ) as resp:
+            if resp.status != 200:
+                err = await resp.text()
+                raise RuntimeError(f"Local TTS HTTP {resp.status}: {err[:180]}")
+            sr = int(resp.headers.get("X-Sample-Rate") or "24000")
+            raw_wav = await resp.read()
+        pcm, parsed_sr = extract_pcm_from_wav_or_raw(raw_wav)
+        return pcm, parsed_sr or sr
 
     async def _synthesize_to_media_source(
         self,
@@ -2236,17 +2308,24 @@ class LumenServer:
                 data = fh.read()
             return cache_name, data, est_sec, "mp3", "audio/mpeg", True
 
+        mode = self._get_book_tts_mode(book_id)
+        use_local = (mode == "narrator" and bool(self.book_tts_url))
+        if use_local:
+            await self._ensure_local_tts_ready()
         chunks = split_tts_chunks(slice_text)
         pcm_parts: list[bytes] = []
         sample_rate = 24000
         for ch in chunks:
             if stop_ev.is_set():
                 return cache_name, b"", 0, "mp3", "audio/mpeg", False
-            b_tok = TOKEN_CATEGORY.set("books")
-            try:
-                pcm_chunk, sr = await self.brain.synthesize_tts_pcm(ch, voice=self.tts_voice, timeout=60, chat_id=chat_id)
-            finally:
-                TOKEN_CATEGORY.reset(b_tok)
+            if use_local:
+                pcm_chunk, sr = await self._synth_chunk_local_tts(ch)
+            else:
+                b_tok = TOKEN_CATEGORY.set("books")
+                try:
+                    pcm_chunk, sr = await self.brain.synthesize_tts_pcm(ch, voice=self.tts_voice, timeout=60, chat_id=chat_id)
+                finally:
+                    TOKEN_CATEGORY.reset(b_tok)
             sample_rate = sr or sample_rate
             if pcm_chunk:
                 pcm_parts.append(pcm_chunk)
@@ -2606,6 +2685,15 @@ class LumenServer:
         if action == "open":
             txt, kb = self._build_book_card(user, book)
             await self.tg_bot.answer_callback_query(cb_id)
+            if msg_id:
+                await self.tg_bot.edit_message_text(chat_id, msg_id, txt, reply_markup=kb)
+            return
+
+        if action == "tts":
+            new_mode = self._toggle_book_tts_mode(bid)
+            label = "🎭 Студія" if new_mode == "studio" else "📖 Диктор"
+            txt, kb = self._build_book_card(user, book)
+            await self.tg_bot.answer_callback_query(cb_id, f"Режим: {label}")
             if msg_id:
                 await self.tg_bot.edit_message_text(chat_id, msg_id, txt, reply_markup=kb)
             return
