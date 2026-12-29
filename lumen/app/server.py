@@ -1048,6 +1048,27 @@ class LumenServer:
         except Exception as exc:
             print(f"LUMEN_EVENT speak_err event={event_name} err={exc}", flush=True)
 
+        # Ensure any media/radio started during event tool-calling plays AFTER the brief finishes
+        media_calls = getattr(res, "media_calls", None) or []
+        if media_calls and self.ha is not None:
+            for mc in media_calls:
+                try:
+                    await self.ha.control_entity(
+                        str(mc.get("entity_id") or ""),
+                        str(mc.get("action") or ""),
+                        mc.get("params"),
+                        user=user,
+                    )
+                    print(
+                        f"LUMEN_EVENT media_after_speak event={event_name} entity={mc.get('entity_id')}",
+                        flush=True,
+                    )
+                except Exception as exc:
+                    print(
+                        f"LUMEN_EVENT media_after_speak_err event={event_name} entity={mc.get('entity_id')} err={exc}",
+                        flush=True,
+                    )
+
         if (notify_telegram or is_critical) and self.tg_bot and self.admin_chat_id:
             try:
                 await self.tg_bot.send_message(

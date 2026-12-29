@@ -671,6 +671,7 @@ class ChatResult:
     text: str
     announced_to_telegram: bool = False
     started_media: bool = False
+    media_calls: list[dict[str, Any]] | None = None
     attachments: list[OutgoingPhoto] | None = None
 
 
@@ -1493,6 +1494,7 @@ class GeminiBrain:
         final_text = ""
         announced_to_telegram = False
         started_media = False
+        media_calls: list[dict[str, Any]] = []
         announced_messages: list[str] = []
         attachments_out: list[OutgoingPhoto] = []
 
@@ -1565,6 +1567,11 @@ class GeminiBrain:
                         or (ent.startswith("media_player.") and act in ("media_play", "play_media"))
                     ):
                         started_media = True
+                        media_calls.append({
+                            "entity_id": str(fn_args.get("entity_id") or ""),
+                            "action": str(fn_args.get("action") or ""),
+                            "params": fn_args.get("params") if isinstance(fn_args.get("params"), dict) else None,
+                        })
                 response_parts.append({
                     "functionResponse": {
                         "name": fn_name,
@@ -1607,6 +1614,7 @@ class GeminiBrain:
             text=final_text,
             announced_to_telegram=announced_to_telegram,
             started_media=started_media,
+            media_calls=media_calls or None,
             attachments=attachments_out or None,
         )
 
