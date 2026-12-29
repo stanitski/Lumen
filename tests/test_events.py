@@ -77,12 +77,14 @@ class TestHandleEvent(unittest.IsolatedAsyncioTestCase):
     def _make_server(self, reply_text: str):
         srv = LumenServer.__new__(LumenServer)
         srv.language = "uk"
-        srv.admin_chat_id = "123"
         srv._bg_tasks = set()
         srv._user_locks = {}
         srv.tg_bot = SimpleNamespace(send_message=AsyncMock())
         srv.speech = SimpleNamespace(speak=AsyncMock(return_value={"ok": True, "played": True}))
-        srv.users = SimpleNamespace(get=lambda cid: SimpleNamespace(chat_id=cid))
+        srv.users = SimpleNamespace(
+            get=lambda cid: SimpleNamespace(chat_id=cid),
+            list_admins=lambda: [SimpleNamespace(chat_id="123")],
+        )
         srv.brain = SimpleNamespace(chat=AsyncMock(return_value=SimpleNamespace(text=reply_text)))
         return srv
 

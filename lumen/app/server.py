@@ -1016,14 +1016,15 @@ class LumenServer:
             except Exception as exc:
                 print(f"LUMEN_EVENT reflex_err event={event_name} err={exc}", flush=True)
 
-            if is_critical and self.tg_bot and self.admin_chat_id:
-                try:
-                    await self.tg_bot.send_message(
-                        self.admin_chat_id,
-                        f"🚨 <b>{escape_html(event_name)}</b>: {escape_html(instant_text)}",
-                    )
-                except Exception as exc:
-                    print(f"LUMEN_EVENT tg_reflex_err event={event_name} err={exc}", flush=True)
+            if is_critical and self.tg_bot:
+                for adm in self.users.list_admins():
+                    try:
+                        await self.tg_bot.send_message(
+                            adm.chat_id,
+                            f"🚨 <b>{escape_html(event_name)}</b>: {escape_html(instant_text)}",
+                        )
+                    except Exception as exc:
+                        print(f"LUMEN_EVENT tg_reflex_err event={event_name} admin={adm.chat_id} err={exc}", flush=True)
 
         if not think:
             return
@@ -1101,14 +1102,15 @@ class LumenServer:
                         flush=True,
                     )
 
-        if (notify_telegram or is_critical) and self.tg_bot and self.admin_chat_id:
-            try:
-                await self.tg_bot.send_message(
-                    self.admin_chat_id,
-                    f"ℹ️ <b>{escape_html(event_name)}</b>: {escape_html(clean_answer)}",
-                )
-            except Exception as exc:
-                print(f"LUMEN_EVENT tg_err event={event_name} err={exc}", flush=True)
+        if (notify_telegram or is_critical) and self.tg_bot:
+            for adm in self.users.list_admins():
+                try:
+                    await self.tg_bot.send_message(
+                        adm.chat_id,
+                        f"ℹ️ <b>{escape_html(event_name)}</b>: {escape_html(clean_answer)}",
+                    )
+                except Exception as exc:
+                    print(f"LUMEN_EVENT tg_err event={event_name} admin={adm.chat_id} err={exc}", flush=True)
 
     async def handle_connector(self, request: web.Request) -> web.Response:
         """Channel for Home Assistant voice/connector requests -> household-automation context."""
