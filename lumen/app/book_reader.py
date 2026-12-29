@@ -170,9 +170,13 @@ def parse_fb2(data: bytes, filename: str = "book.fb2") -> ParsedBook:
     text, chapters = _build_text_and_chapters(blocks)
     if not title:
         title = os.path.splitext(os.path.basename(filename or "Книга"))[0].strip() or "Книга"
+    dedup_authors: list[str] = []
+    for a in authors:
+        if a and a not in dedup_authors:
+            dedup_authors.append(a)
     return ParsedBook(
         title=title,
-        author=", ".join(authors[:3]),
+        author=", ".join(dedup_authors[:3]),
         fmt="fb2",
         text=text,
         chapters=chapters,
