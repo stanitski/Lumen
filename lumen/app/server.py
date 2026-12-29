@@ -1943,14 +1943,16 @@ class LumenServer:
             return 1
         chapters = book.get("chapters") or []
         cur = max(0, int(book.get("current_offset") or 0))
+        if not chapters:
+            return 1
+        matched = 1
         for i, ch in enumerate(chapters):
-            start = int(ch.get("start") or 0)
-            end = int(ch.get("end") or 0)
-            if end > start and start <= cur < end:
-                return i + 1
-            if cur < start:
-                return i + 1
-        return max(1, len(chapters)) if chapters else 1
+            start = int(ch.get("offset") if ch.get("offset") is not None else (ch.get("start") or 0))
+            if start <= cur:
+                matched = i + 1
+            else:
+                break
+        return matched
 
     def _book_controls_kb(
         self,
@@ -2757,7 +2759,8 @@ class LumenServer:
             except (IndexError, ValueError):
                 await self.tg_bot.answer_callback_query(cb_id, "Некоректний номер глави")
                 return
-            target_off = max(0, int(chapters[target_num - 1].get("start") or 0))
+            target_ch = chapters[target_num - 1]
+            target_off = max(0, int(target_ch.get("offset") if target_ch.get("offset") is not None else (target_ch.get("start") or 0)))
             viewer_id = self._effective_book_owner_id(user)
             updated = self.storage.update_book_progress(bid, target_off, save_prev=True, viewer_chat_id=viewer_id) or book
             txt, kb = self._build_book_card(user, updated)
