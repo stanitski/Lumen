@@ -2169,6 +2169,26 @@ class LumenServer:
             except OSError:
                 pass
 
+    async def _pin_latest_book_audio(self, chat_id: str | int, msg_res: Any) -> None:
+        if not self.tg_bot or not isinstance(msg_res, dict):
+            return
+        new_mid = msg_res.get("message_id")
+        if not new_mid:
+            return
+        kv_key = f"pinned_book_msg:{chat_id}"
+        old_raw = ""
+        try:
+            old_raw = str(self.storage.get_kv(kv_key, "") or "").strip()
+        except Exception:
+            old_raw = ""
+        if old_raw.isdigit() and int(old_raw) != int(new_mid):
+            await self.tg_bot.unpin_chat_message(chat_id, int(old_raw))
+        if await self.tg_bot.pin_chat_message(chat_id, int(new_mid), disable_notification=True):
+            try:
+                self.storage.set_kv(kv_key, str(int(new_mid)))
+            except Exception:
+                pass
+
     def _get_book_tts_mode(self, book_id: int) -> str:
         if not self.book_tts_url:
             return "studio"
@@ -2433,7 +2453,7 @@ class LumenServer:
                         safe_name = re.sub(r"[^\w\-]+", "_", book["title"])[:40].strip("_") or f"book_{book_id}"
                         audio_title = f"{book['title'][:55]}" + (f" — {ch_label[:40]}" if ch_label else "")
                         ch_note = f" ({escape_html(ch_label)})" if ch_label else ""
-                        await self.tg_bot.send_audio(
+                        sent = await self.tg_bot.send_audio(
                             notify_chat_id,
                             audio_bytes,
                             filename=f"{safe_name}.{ext}",
@@ -2443,6 +2463,7 @@ class LumenServer:
                             caption=f"🎧 <b>{escape_html(book['title'])}</b>{ch_note}\n{t('book.speaker_tg_copy', self.language)}",
                             content_type=ctype,
                         )
+                        await self._pin_latest_book_audio(notify_chat_id, sent)
                         print(f"LUMEN_BOOK speaker_tg_copy id={book_id} file={play_name} bytes={len(audio_bytes)}", flush=True)
                     except Exception as exc:
                         print(f"LUMEN_BOOK speaker_tg_copy_err={exc}", flush=True)
@@ -2623,7 +2644,7 @@ class LumenServer:
                     else f"🎧 <b>{escape_html(updated['title'])}</b>\n{self._book_progress_line(updated)}"
                 )
                 kb = None if done else self._book_controls_kb(user, book_id)
-                await self.tg_bot.send_audio(
+                sent = await self.tg_bot.send_audio(
                     notify_chat_id,
                     audio_bytes,
                     filename=f"{safe_name}.{ext}",
@@ -2634,6 +2655,7 @@ class LumenServer:
                     reply_markup=kb,
                     content_type=ctype,
                 )
+                await self._pin_latest_book_audio(notify_chat_id, sent)
                 print(f"LUMEN_BOOK sent_audio id={book_id} provider=gemini voice={self.tts_voice} fmt={ext} bytes={len(audio_bytes)} chars={len(slice_text)}", flush=True)
                 return
 

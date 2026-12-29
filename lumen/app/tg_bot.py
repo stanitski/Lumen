@@ -265,6 +265,41 @@ class TelegramBotClient:
         except Exception:
             pass
 
+    async def pin_chat_message(
+        self,
+        chat_id: str | int,
+        message_id: int,
+        disable_notification: bool = True,
+    ) -> bool:
+        payload: dict[str, Any] = {
+            "chat_id": int(chat_id) if str(chat_id).lstrip("-").isdigit() else str(chat_id),
+            "message_id": int(message_id),
+            "disable_notification": bool(disable_notification),
+        }
+        try:
+            await self._api("pinChatMessage", payload, timeout=10, retries=1)
+            return True
+        except Exception as exc:
+            print(f"LUMEN_BOT pin_err chat={chat_id} msg={message_id} err={exc}", flush=True)
+            return False
+
+    async def unpin_chat_message(
+        self,
+        chat_id: str | int,
+        message_id: int | None = None,
+    ) -> bool:
+        payload: dict[str, Any] = {
+            "chat_id": int(chat_id) if str(chat_id).lstrip("-").isdigit() else str(chat_id),
+        }
+        if message_id is not None:
+            payload["message_id"] = int(message_id)
+        try:
+            await self._api("unpinChatMessage", payload, timeout=10, retries=1)
+            return True
+        except Exception as exc:
+            print(f"LUMEN_BOT unpin_err chat={chat_id} msg={message_id} err={exc}", flush=True)
+            return False
+
     async def edit_message_text(
         self,
         chat_id: str | int,
