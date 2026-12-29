@@ -51,6 +51,13 @@
   - **Personal Routing & Safe Guest Fallback:** recognized residents get their personal memory, health, and books; unknown voices/guests safely fall back to the shared `household` profile.
   - **Telegram Voice Mirroring (`voice_mirror_to_telegram`):** recognized voice conversations are mirrored straight to that resident's Telegram chat (`0` extra tokens) so answers, numbers, and lists are always at hand.
   - **TTS Self-Echo Guard & Concise Voice Mode:** ignores its own speaker output and automatically asks Gemini for crisp 1–2 sentence spoken answers (keeps full reasoning & web search!).
+- **Event-Driven HA Automations (`POST /event`) & Unified `SpeechCoordinator` (`POST /speak`)**
+  - **Single brain, single voice:** Home Assistant automations simply send raw events via `rest_command.lumen_event` (`202 Accepted` immediately). No TTS or LLM sprawl in HA YAML.
+  - **Reflex + background thinking:** critical events (`air_raid_alert`, `power_lost`, `power_restored`, `tsun_overload`) immediately speak a cached phrase via `SpeechCoordinator`, then Lumen evaluates context (memory, calendar, battery/power state) and either stays `SILENT`, saves context, speaks a concise follow-up, or triggers HA actions.
+  - **Smart media & TV arbitration:** pauses/mutes music, speaker groups, audiobooks (with seek position!), and optional TV/YouTube (`tv_entity` / `tv_remote_entity`) **before** raising volume, drains the Cast buffer, restores volume, and resumes playback. Supports `skip_media_restore` for multi-item news with a **20 s idle auto-restore watchdog**.
+  - **Deferred media start:** actions like `script.radio` triggered during a `good_morning` brief automatically run **after** Lumen finishes speaking.
+  - **Per-category `/tokens` report:** tracks spend for Audiobooks, News, Home events, Voice, and Chat separately (month + today in parentheses).
+  - **Optional local GPU audiobook mode (`Studio / Narrator`):** pair with `tools/local_tts_server.py` (`book_tts_url`) to switch individual books in `/books` between Gemini Studio voice and local GPU TTS, with chapter / `±20 min` navigation arrows and auto-pinned latest MP3.
 - **Unified Lightweight `POST /ask` Endpoint + Blueprints**
   - Single endpoint on `flash-lite` (no history/tools) supporting `response_format: "text"` or `"json"`.
   - Ready-to-use Home Assistant blueprints for weather, calendar, welcome-home greetings, RSS news filtering, and smart camera motion alerts.
