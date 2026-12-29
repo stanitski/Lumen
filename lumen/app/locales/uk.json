@@ -52,8 +52,8 @@
 
   "book.speaker_tg_copy": "<i>Дублюю файл сюди — якщо колонка перерветься, зможеш дослухати й перемотати тут.</i>",
   "book.progress_min": "хв",
-  "book.btn_speaker": "🔊 На колонку (глава {chapter})",
-  "book.btn_telegram": "🎧 У Telegram (глава {chapter})",
+  "book.btn_speaker": "🔊 На колонку",
+  "book.btn_telegram": "🎧 У Telegram",
   "book.btn_stop": "⏹ Стоп",
   "book.btn_delete": "🗑 Видалити",
   "book.btn_back_list": "◀️ До бібліотеки",

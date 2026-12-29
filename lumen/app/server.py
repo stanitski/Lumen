@@ -1987,6 +1987,13 @@ class LumenServer:
                 {"text": ch_lbl, "callback_data": "lumen_book:noop"},
                 {"text": "▶️", "callback_data": f"lumen_book:ch:{book_id}:{next_ch}"},
             ])
+        else:
+            step_lbl_back = "◀️ −15 хв" if lang == "uk" else "◀️ −15 min"
+            step_lbl_fwd = "+15 хв ▶️" if lang == "uk" else "+15 min ▶️"
+            rows.append([
+                {"text": step_lbl_back, "callback_data": f"lumen_book:seek:{book_id}:-15"},
+                {"text": step_lbl_fwd, "callback_data": f"lumen_book:seek:{book_id}:15"},
+            ])
         if self.book_tts_url:
             mode = self._get_book_tts_mode(book_id)
             mode_label = "🎭 Студія" if mode == "studio" else "📖 Диктор"
@@ -2716,6 +2723,26 @@ class LumenServer:
             label = "🎭 Студія" if new_mode == "studio" else "📖 Диктор"
             txt, kb = self._build_book_card(user, book)
             await self.tg_bot.answer_callback_query(cb_id, f"Режим: {label}")
+            if msg_id:
+                await self.tg_bot.edit_message_text(chat_id, msg_id, txt, reply_markup=kb)
+            return
+
+        if action == "seek":
+            try:
+                delta_min = int(parts[3])
+            except (IndexError, ValueError):
+                await self.tg_bot.answer_callback_query(cb_id, "Некоректне зміщення")
+                return
+            cur_off = max(0, int(book.get("current_offset") or 0))
+            total_len = max(0, int(book.get("total_chars") or 0))
+            new_off = max(0, cur_off + delta_min * CHARS_PER_MINUTE)
+            if total_len > 0:
+                new_off = min(total_len - 1, new_off)
+            viewer_id = self._effective_book_owner_id(user)
+            updated = self.storage.update_book_progress(bid, new_off, save_prev=True, viewer_chat_id=viewer_id) or book
+            txt, kb = self._build_book_card(user, updated)
+            sign = f"+{delta_min}" if delta_min > 0 else str(delta_min)
+            await self.tg_bot.answer_callback_query(cb_id, f"{sign} хв")
             if msg_id:
                 await self.tg_bot.edit_message_text(chat_id, msg_id, txt, reply_markup=kb)
             return

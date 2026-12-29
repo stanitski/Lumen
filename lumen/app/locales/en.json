@@ -52,8 +52,8 @@
 
   "book.speaker_tg_copy": "<i>Copy sent here — if the speaker gets interrupted, you can rewind and continue listening.</i>",
   "book.progress_min": "min",
-  "book.btn_speaker": "🔊 Speaker (ch. {chapter})",
-  "book.btn_telegram": "🎧 Telegram (ch. {chapter})",
+  "book.btn_speaker": "🔊 Speaker",
+  "book.btn_telegram": "🎧 Telegram",
   "book.btn_stop": "⏹ Stop",
   "book.btn_delete": "🗑 Delete",
   "book.btn_back_list": "◀️ Back to library",
