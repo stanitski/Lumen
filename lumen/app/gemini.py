@@ -698,11 +698,13 @@ class GeminiBrain:
         alert_admin_cb: Any = None,
         pantry_todo_entity: str = "",
         book_callbacks: dict[str, Any] | None = None,
+        speech_fn: Any = None,
     ) -> None:
         self.api_key = api_key
         self.session = session
         self.ha = ha
         self.storage = storage
+        self.speech_fn = speech_fn
         self.users = users
         self.chat_model = chat_model
         self.news_model = news_model
@@ -873,10 +875,17 @@ class GeminiBrain:
             )
 
         if name == "announce":
-            return await self.ha.announce(
-                str(args.get("message", "")),
-                bool(args.get("allow_while_sleeping", False)),
-            )
+            msg = str(args.get("message", "")).strip()
+            allow_sleep = bool(args.get("allow_while_sleeping", False))
+            if self.speech_fn is not None and msg:
+                sp_res = await self.speech_fn(msg, allow_sleep)
+                return {
+                    "ok": bool(sp_res.get("ok")),
+                    "played": bool(sp_res.get("played")),
+                    "skipped": sp_res.get("skipped"),
+                    "message": msg,
+                }
+            return await self.ha.announce(msg, allow_sleep)
 
         if name == "remember_fact":
             raw_scope = str(args.get("scope") or "personal").strip().lower()

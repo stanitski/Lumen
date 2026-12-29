@@ -296,6 +296,16 @@ class LumenServer:
             health_owner_label=self.health_owner_label,
             alert_admin_cb=self._alert_admins_for_user,
             pantry_todo_entity=self.pantry_todo_entity,
+            speech_fn=lambda msg, allow_sleep=False: self.speech.speak(
+                SpeechRequest(
+                    text=strip_markdown_for_tts(msg) or msg,
+                    source="announce",
+                    priority="normal",
+                    allow_while_sleeping=bool(allow_sleep),
+                    remember=False,
+                    play=True,
+                )
+            ),
             book_callbacks={
                 "list_books": self._tool_list_books,
                 "book_control": self._tool_book_control,
