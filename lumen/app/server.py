@@ -2770,22 +2770,32 @@ class LumenServer:
             return
 
         if action == "speaker":
-            ch_num = self._book_next_chapter_num(book)
+            chapters = book.get("chapters") or []
+            pos_label = (
+                f"глава {self._book_next_chapter_num(book)}"
+                if len(chapters) > 1
+                else f"~{round(int(book.get('current_offset') or 0) / CHARS_PER_MINUTE)} хв"
+            )
             res = await self._start_book_session(user, chat_id, book, "speaker", DEFAULT_SESSION_MINUTES)
             if not res.get("ok"):
                 await self.tg_bot.answer_callback_query(cb_id, str(res.get("error") or "Помилка")[:180])
                 return
             await self.tg_bot.answer_callback_query(cb_id, "Запускаю на колонці")
-            await self.tg_bot.send_message(chat_id, f"🔊 Читаю <b>{escape_html(book['title'])}</b> на колонці (глава {ch_num}).")
+            await self.tg_bot.send_message(chat_id, f"🔊 Читаю <b>{escape_html(book['title'])}</b> на колонці ({pos_label}).")
             return
         if action == "telegram":
-            ch_num = self._book_next_chapter_num(book)
+            chapters = book.get("chapters") or []
+            pos_label = (
+                f"глава {self._book_next_chapter_num(book)}"
+                if len(chapters) > 1
+                else f"~{round(int(book.get('current_offset') or 0) / CHARS_PER_MINUTE)} хв"
+            )
             res = await self._start_book_session(user, chat_id, book, "telegram", DEFAULT_SESSION_MINUTES)
             if not res.get("ok"):
                 await self.tg_bot.answer_callback_query(cb_id, str(res.get("error") or "Помилка")[:180])
                 return
             await self.tg_bot.answer_callback_query(cb_id, "Готую MP3...")
-            await self.tg_bot.send_message(chat_id, f"🎧 Генерую MP3 для <b>{escape_html(book['title'])}</b> (глава {ch_num}). За хвилину пришлю!")
+            await self.tg_bot.send_message(chat_id, f"🎧 Генерую MP3 для <b>{escape_html(book['title'])}</b> ({pos_label}). За хвилину пришлю!")
             return
         if action == "stop":
             stopped_s = await self._stop_book_session("speaker", stop_speaker=True)
