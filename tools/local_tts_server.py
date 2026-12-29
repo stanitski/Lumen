@@ -14,6 +14,7 @@ from __future__ import annotations
 import argparse
 import io
 import json
+import re
 import sys
 import threading
 import time
@@ -21,6 +22,59 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 import numpy as np
 import soundfile as sf
+
+
+_SENTENCE_SPLIT_RE = re.compile(r"(?<=[.!?…])\s+")
+
+
+def _split_for_natural_pauses(text: str, max_chars: int = 240) -> list[tuple[str, float]]:
+    """Split text into sentence-sized pieces paired with trailing pause in seconds."""
+    pieces: list[tuple[str, float]] = []
+    paragraphs = [p.strip() for p in re.split(r"\n+", text.strip()) if p.strip()]
+    for pi, para in enumerate(paragraphs):
+        sents = [s.strip() for s in _SENTENCE_SPLIT_RE.split(para) if s.strip()]
+        buf = ""
+        for si, s in enumerate(sents):
+            is_last_in_para = (si == len(sents) - 1)
+            if not buf:
+                buf = s
+            elif len(buf) + 1 + len(s) <= max_chars:
+                buf = f"{buf} {s}"
+            else:
+                pieces.append((buf, 0.45))
+                buf = s
+            if is_last_in_para and buf:
+                pause = 0.70 if pi < len(paragraphs) - 1 else 0.0
+                pieces.append((buf, pause))
+                buf = ""
+        if buf:
+            pause = 0.70 if pi < len(paragraphs) - 1 else 0.0
+            pieces.append((buf, pause))
+    return pieces
+
+
+def _synthesize_with_pauses(tts, text: str, voice: str) -> tuple[np.ndarray, int]:
+    pieces = _split_for_natural_pauses(text)
+    if not pieces:
+        return np.zeros(0, dtype=np.float32), 24000
+    parts: list[np.ndarray] = []
+    out_sr = 24000
+    for chunk_text, pause_sec in pieces:
+        wav, sr = tts.say(chunk_text, voice=voice)
+        out_sr = int(sr or out_sr)
+        arr = np.asarray(wav, dtype=np.float32).squeeze()
+        if arr.size > 0:
+            fade = min(int(out_sr * 0.015), arr.size // 4)
+            if fade > 0:
+                arr = arr.copy()
+                arr[:fade] *= np.linspace(0.0, 1.0, fade, dtype=np.float32)
+                arr[-fade:] *= np.linspace(1.0, 0.0, fade, dtype=np.float32)
+            parts.append(arr)
+            if pause_sec > 0:
+                parts.append(np.zeros(int(out_sr * pause_sec), dtype=np.float32))
+    if not parts:
+        return np.zeros(0, dtype=np.float32), out_sr
+    return np.concatenate(parts), out_sr
 
 
 def make_handler(tts, default_voice: str, lock: threading.Lock):
@@ -57,8 +111,7 @@ def make_handler(tts, default_voice: str, lock: threading.Lock):
             t0 = time.monotonic()
             try:
                 with lock:
-                    wav, sr = tts.say(text, voice=voice)
-                arr = np.asarray(wav, dtype=np.float32)
+                    arr, sr = _synthesize_with_pauses(tts, text, voice=voice)
                 buf = io.BytesIO()
                 sf.write(buf, arr, int(sr), format="WAV", subtype="PCM_16")
                 out = buf.getvalue()
