@@ -50,7 +50,7 @@
   "tokens.total_month": "<i>Орієнтовно за {month}: ~${cost:.2f}</i>",
   "tokens.last_days": "\n<b>За останні {days} днів:</b>",
 
-  "book.speaker_tg_copy": "<i>Дублюю файл сюди — якщо колонка перерветься, зможеш дослухати й перемотати тут.</i>",
+  "book.speaker_tg_copy": "",
   "book.progress_min": "хв",
   "book.btn_speaker": "🔊 На колонку",
   "book.btn_telegram": "🎧 У Telegram",

@@ -2453,6 +2453,8 @@ class LumenServer:
                         safe_name = re.sub(r"[^\w\-]+", "_", book["title"])[:40].strip("_") or f"book_{book_id}"
                         audio_title = f"{book['title'][:55]}" + (f" — {ch_label[:40]}" if ch_label else "")
                         ch_note = f" ({escape_html(ch_label)})" if ch_label else ""
+                        tg_copy_note = t('book.speaker_tg_copy', self.language)
+                        caption_txt = f"🎧 <b>{escape_html(book['title'])}</b>{ch_note}" + (f"\n{tg_copy_note}" if tg_copy_note else "")
                         sent = await self.tg_bot.send_audio(
                             notify_chat_id,
                             audio_bytes,
@@ -2460,7 +2462,7 @@ class LumenServer:
                             title=audio_title,
                             performer=book.get("author") or f"Lumen ({self.tts_voice})",
                             duration=_dur_sec,
-                            caption=f"🎧 <b>{escape_html(book['title'])}</b>{ch_note}\n{t('book.speaker_tg_copy', self.language)}",
+                            caption=caption_txt,
                             content_type=ctype,
                         )
                         await self._pin_latest_book_audio(notify_chat_id, sent)

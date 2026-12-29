@@ -50,7 +50,7 @@
   "tokens.total_month": "<i>Estimated for {month}: ~${cost:.2f}</i>",
   "tokens.last_days": "\n<b>Last {days} days:</b>",
 
-  "book.speaker_tg_copy": "<i>Copy sent here — if the speaker gets interrupted, you can rewind and continue listening.</i>",
+  "book.speaker_tg_copy": "",
   "book.progress_min": "min",
   "book.btn_speaker": "🔊 Speaker",
   "book.btn_telegram": "🎧 Telegram",
