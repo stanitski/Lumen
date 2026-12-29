@@ -1990,11 +1990,12 @@ class LumenServer:
                 {"text": "▶️", "callback_data": f"lumen_book:ch:{book_id}:{next_ch}"},
             ])
         else:
-            step_lbl_back = "◀️ −15 хв" if lang == "uk" else "◀️ −15 min"
-            step_lbl_fwd = "+15 хв ▶️" if lang == "uk" else "+15 min ▶️"
+            step = int(DEFAULT_SESSION_MINUTES)
+            step_lbl_back = f"◀️ −{step} хв" if lang == "uk" else f"◀️ −{step} min"
+            step_lbl_fwd = f"+{step} хв ▶️" if lang == "uk" else f"+{step} min ▶️"
             rows.append([
-                {"text": step_lbl_back, "callback_data": f"lumen_book:seek:{book_id}:-15"},
-                {"text": step_lbl_fwd, "callback_data": f"lumen_book:seek:{book_id}:15"},
+                {"text": step_lbl_back, "callback_data": f"lumen_book:seek:{book_id}:-{step}"},
+                {"text": step_lbl_fwd, "callback_data": f"lumen_book:seek:{book_id}:{step}"},
             ])
         if self.book_tts_url:
             mode = self._get_book_tts_mode(book_id)
