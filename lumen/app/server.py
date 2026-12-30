@@ -39,7 +39,7 @@ from .events import (
     resolve_event_priority,
     resolve_instant_phrase,
 )
-from .gemini import GeminiBrain, TOKEN_CATEGORY, format_local_ts
+from .gemini import GeminiBrain, TOKEN_CATEGORY, format_local_ts, parse_local_datetime
 from .ha_client import HaClient
 from .i18n import cap_label, load_guide_text, normalize_lang, t
 from .silpo_mcp import SilpoMcpClient
@@ -3901,11 +3901,201 @@ class LumenServer:
         print(f"LUMEN_ADMIN brief chat_id={chat_id} key={key or '-'} len={len(note)}", flush=True)
         return web.json_response({"ok": True, "chat_id": chat_id, "saved_fact": saved_fact})
 
+    # --- Home Assistant Ingress Web UI (Memory & Scheduled Tasks) ---
+
+    def _is_ui_authorized(self, request: web.Request) -> bool:
+        if request.headers.get("X-Ingress-Path"):
+            return True
+        remote = str(request.remote or "")
+        return remote in ("127.0.0.1", "::1", "172.30.32.2")
+
+    async def handle_ui_index(self, request: web.Request) -> web.Response:
+        if not self._is_ui_authorized(request):
+            return web.Response(text="Forbidden (use Home Assistant Ingress)", status=403)
+        ui_path = os.path.join(os.path.dirname(__file__), "ui.html")
+        try:
+            with open(ui_path, "r", encoding="utf-8") as fh:
+                html = fh.read()
+        except Exception:
+            return web.Response(text="UI file missing", status=500)
+        return web.Response(text=html, content_type="text/html")
+
+    def _ui_scopes(self) -> list[dict[str, str]]:
+        scopes = [{"id": HOUSEHOLD_SCOPE, "category": "household", "label": "🏠 Дім"}]
+        for u in self.users.list_approved_residents():
+            if u.is_system:
+                continue
+            scopes.append({"id": u.chat_id, "category": "personal", "label": f"👤 {u.effective_name}"})
+            scopes.append({"id": short_term_scope(u.chat_id), "category": "short_term", "label": f"⏳ {u.effective_name} (7 дн)"})
+        return scopes
+
+    async def handle_ui_memory_list(self, request: web.Request) -> web.Response:
+        if not self._is_ui_authorized(request):
+            return web.json_response({"ok": False, "error": "forbidden"}, status=403)
+        scopes = self._ui_scopes()
+        facts: list[dict[str, Any]] = []
+        for s in scopes:
+            for f in self.storage.list_facts(s["id"]):
+                facts.append({
+                    "scope": s["id"],
+                    "category": s["category"],
+                    "scope_label": s["label"],
+                    "key": f["key"],
+                    "value": f["value"],
+                    "updated_at": f.get("updated_at"),
+                })
+        return web.json_response({"ok": True, "scopes": scopes, "facts": facts})
+
+    async def handle_ui_memory_save(self, request: web.Request) -> web.Response:
+        if not self._is_ui_authorized(request):
+            return web.json_response({"ok": False, "error": "forbidden"}, status=403)
+        try:
+            payload = await request.json()
+        except Exception:
+            return web.json_response({"ok": False, "error": "invalid_json"}, status=400)
+        scope = str(payload.get("scope") or "").strip()
+        key = str(payload.get("key") or "").strip()
+        value = str(payload.get("value") or "").strip()
+        if not scope or not key or not value:
+            return web.json_response({"ok": False, "error": "scope_key_value_required"}, status=400)
+        old_scope = str(payload.get("old_scope") or "").strip()
+        old_key = str(payload.get("old_key") or "").strip()
+        if old_scope and old_key and (old_scope != scope or old_key != key):
+            self.storage.forget_fact(old_scope, old_key)
+        res = self.storage.remember_fact(scope, key, value, author_chat_id=self.default_chat_id or scope)
+        print(f"LUMEN_UI memory_save scope={scope} key={res['key']}", flush=True)
+        return web.json_response({"ok": True, "fact": res})
+
+    async def handle_ui_memory_delete(self, request: web.Request) -> web.Response:
+        if not self._is_ui_authorized(request):
+            return web.json_response({"ok": False, "error": "forbidden"}, status=403)
+        try:
+            payload = await request.json()
+        except Exception:
+            return web.json_response({"ok": False, "error": "invalid_json"}, status=400)
+        scope = str(payload.get("scope") or "").strip()
+        key = str(payload.get("key") or "").strip()
+        if not scope or not key:
+            return web.json_response({"ok": False, "error": "scope_key_required"}, status=400)
+        res = self.storage.forget_fact(scope, key)
+        print(f"LUMEN_UI memory_del scope={scope} key={key} deleted={res['deleted']}", flush=True)
+        return web.json_response({"ok": True, **res})
+
+    async def handle_ui_reminders_list(self, request: web.Request) -> web.Response:
+        if not self._is_ui_authorized(request):
+            return web.json_response({"ok": False, "error": "forbidden"}, status=403)
+        seen: set[int] = set()
+        items: list[dict[str, Any]] = []
+        for u in self.users.list_approved_residents():
+            for r in self.storage.list_reminders_for_user(u.chat_id, include_sent=False):
+                rid = int(r["id"])
+                if rid in seen:
+                    continue
+                seen.add(rid)
+                t_user = self.users.get(r["target_chat_id"])
+                tz = t_user.zoneinfo() if t_user else ZoneInfo(r.get("timezone") or "Europe/Kyiv")
+                items.append({
+                    "id": rid,
+                    "text": r["text"],
+                    "kind": r.get("kind") or "reminder",
+                    "repeat_rule": r.get("repeat_rule") or "",
+                    "action_prompt": r.get("action_prompt") or "",
+                    "speak": bool(r.get("speak")),
+                    "run_count": int(r.get("run_count") or 0),
+                    "fire_at": int(r["fire_at"]),
+                    "when_local": format_local_ts(r["fire_at"], tz),
+                    "expires_local": format_local_ts(r["expires_at"], tz) if r.get("expires_at") else "",
+                    "for_name": t_user.effective_name if t_user else r["target_chat_id"],
+                })
+        items.sort(key=lambda x: x["fire_at"])
+        return web.json_response({"ok": True, "reminders": items})
+
+    async def handle_ui_reminders_save(self, request: web.Request) -> web.Response:
+        if not self._is_ui_authorized(request):
+            return web.json_response({"ok": False, "error": "forbidden"}, status=403)
+        try:
+            payload = await request.json()
+        except Exception:
+            return web.json_response({"ok": False, "error": "invalid_json"}, status=400)
+        rid = payload.get("id")
+        text = str(payload.get("text") or "").strip()
+        if not text:
+            return web.json_response({"ok": False, "error": "text_required"}, status=400)
+        repeat_rule = str(payload.get("repeat_rule") or "").strip().lower()
+        action_prompt = str(payload.get("action_prompt") or "").strip()
+        speak = bool(payload.get("speak"))
+        dur_raw = payload.get("duration_minutes")
+        duration_min = int(dur_raw) if dur_raw not in (None, "", 0) else None
+        when_raw = str(payload.get("when_local") or "").strip()
+        owner_cid = str(self.default_chat_id or "")
+        if not owner_cid:
+            admins = self.users.list_admins()
+            owner_cid = admins[0].chat_id if admins else ""
+        if not owner_cid:
+            return web.json_response({"ok": False, "error": "no_owner_user"}, status=400)
+        owner = self.users.get(owner_cid)
+        tz = owner.zoneinfo() if owner else ZoneInfo("Europe/Kyiv")
+        tz_name = owner.timezone if owner else "Europe/Kyiv"
+
+        try:
+            fire_at = parse_local_datetime(when_raw, tz) if when_raw else int(time.time()) + 600
+        except Exception as exc:
+            return web.json_response({"ok": False, "error": f"bad_when_local: {exc}"}, status=400)
+        expires_at = (fire_at + duration_min * 60) if duration_min is not None else None
+
+        if rid:
+            existing = self.storage.get_reminder(int(rid))
+            if not existing:
+                return web.json_response({"ok": False, "error": "not_found"}, status=404)
+            updated = self.storage.update_reminder_for_user(
+                int(rid),
+                str(existing["target_chat_id"]),
+                text=text,
+                fire_at=fire_at if when_raw else None,
+                tz_name=tz_name,
+                repeat_rule=repeat_rule,
+                action_prompt=action_prompt,
+                speak=speak,
+                expires_at=expires_at,
+            )
+            return web.json_response({"ok": True, "reminder": updated})
+
+        created = self.storage.create_reminder(
+            target_chat_id=owner_cid,
+            author_chat_id=owner_cid,
+            text=text,
+            fire_at=fire_at,
+            tz_name=tz_name,
+            repeat_rule=repeat_rule,
+            action_prompt=action_prompt,
+            speak=speak,
+            expires_at=expires_at,
+        )
+        return web.json_response({"ok": True, "reminder": created})
+
+    async def handle_ui_reminders_delete(self, request: web.Request) -> web.Response:
+        if not self._is_ui_authorized(request):
+            return web.json_response({"ok": False, "error": "forbidden"}, status=403)
+        rid = int(request.match_info["id"])
+        existing = self.storage.get_reminder(rid)
+        if not existing:
+            return web.json_response({"ok": False, "error": "not_found"}, status=404)
+        ok = self.storage.cancel_reminder_for_user(rid, str(existing["target_chat_id"]))
+        return web.json_response({"ok": ok, "id": rid})
+
 
 def build_app(srv: LumenServer) -> web.Application:
     app = web.Application(client_max_size=4 * 1024 * 1024)
     app.on_startup.append(srv.on_startup)
     app.on_cleanup.append(srv.on_cleanup)
+    app.router.add_get("/", srv.handle_ui_index)
+    app.router.add_get("/ui", srv.handle_ui_index)
+    app.router.add_get("/api/ui/memory", srv.handle_ui_memory_list)
+    app.router.add_post("/api/ui/memory", srv.handle_ui_memory_save)
+    app.router.add_delete("/api/ui/memory", srv.handle_ui_memory_delete)
+    app.router.add_get("/api/ui/reminders", srv.handle_ui_reminders_list)
+    app.router.add_post("/api/ui/reminders", srv.handle_ui_reminders_save)
+    app.router.add_delete("/api/ui/reminders/{id}", srv.handle_ui_reminders_delete)
     app.router.add_get("/health", srv.handle_health)
     app.router.add_post("/ask", srv.handle_ask)
     app.router.add_post("/stt", srv.handle_stt)
