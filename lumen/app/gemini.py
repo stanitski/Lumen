@@ -686,6 +686,21 @@ class ChatResult:
     attachments: list[OutgoingPhoto] | None = None
 
 
+EMBEDDING_MODEL = "gemini-embedding-001"
+EMBEDDING_DIM = 768
+_TRIVIAL_MSG_RE = re.compile(
+    r"^(ок|окей|ok|okay|дякую|дяка|спасибі|привіт|вітаю|так|ні|добре|ага|угу|супер|круто|зрозуміло|папа|добраніч|\+|👍|👌|😊|❤️|🙏)+[\s!.?)]*$",
+    re.IGNORECASE,
+)
+
+
+def _should_index_message(text: str) -> bool:
+    clean = str(text or "").strip()
+    if len(clean) < 15:
+        return False
+    return not bool(_TRIVIAL_MSG_RE.match(clean))
+
+
 class GeminiBrain:
     def __init__(
         self,
@@ -781,6 +796,69 @@ class GeminiBrain:
             except Exception as exc:
                 print(f"LUMEN_USAGE record_err={exc}", flush=True)
         return data
+
+    async def embed_text(
+        self,
+        text: str,
+        *,
+        task_type: str = "RETRIEVAL_DOCUMENT",
+        timeout: int = 15,
+        chat_id: str = "",
+    ) -> bytes | None:
+        """Compute a 768-dim float32 embedding via Gemini Embeddings API and track tokens under 'memory'."""
+        import numpy as np
+
+        clean = str(text or "").strip()[:4000]
+        if not clean:
+            return None
+        url = f"https://generativelanguage.googleapis.com/v1beta/models/{EMBEDDING_MODEL}:embedContent?key={self.api_key}"
+        body = {
+            "model": f"models/{EMBEDDING_MODEL}",
+            "content": {"parts": [{"text": clean}]},
+            "taskType": task_type,
+            "outputDimensionality": EMBEDDING_DIM,
+        }
+        async with self.session.post(
+            url, json=body, timeout=aiohttp.ClientTimeout(total=timeout)
+        ) as resp:
+            raw = await resp.text()
+            if resp.status != 200:
+                raise RuntimeError(f"Gemini embed HTTP {resp.status}: {raw[:240]}")
+            data = json.loads(raw)
+        values = ((data.get("embedding") or {}).get("values")) or []
+        if not values:
+            return None
+        try:
+            est_tokens = max(1, len(clean) // 4)
+            self.storage.record_token_usage(
+                model=EMBEDDING_MODEL,
+                prompt_tokens=est_tokens,
+                output_tokens=0,
+                thought_tokens=0,
+                cached_tokens=0,
+                chat_id=chat_id,
+                category="memory",
+            )
+        except Exception as exc:
+            print(f"LUMEN_USAGE embed_record_err={exc}", flush=True)
+        return np.asarray(values, dtype=np.float32).tobytes()
+
+    async def _index_message_safe(self, msg_id: int, chat_id: str, text: str) -> None:
+        try:
+            vec = await self.embed_text(text, task_type="RETRIEVAL_DOCUMENT", chat_id=chat_id)
+            if vec:
+                self.storage.save_message_embedding(msg_id, chat_id, vec, model=EMBEDDING_MODEL)
+        except Exception as exc:
+            print(f"LUMEN_RAG index_err msg={msg_id} err={str(exc)[:160]}", flush=True)
+
+    def _schedule_message_index(self, msg_id: int | None, chat_id: str, text: str) -> None:
+        if not msg_id or not _should_index_message(text):
+            return
+        if not hasattr(self, "_rag_tasks"):
+            self._rag_tasks: set[asyncio.Task[Any]] = set()
+        t = asyncio.create_task(self._index_message_safe(msg_id, chat_id, text))
+        self._rag_tasks.add(t)
+        t.add_done_callback(self._rag_tasks.discard)
 
     async def _run_tool(
         self,
@@ -1497,7 +1575,7 @@ class GeminiBrain:
         prev_block = f"Попередня вижимка:\n{prev_summary}\n\n" if prev_summary else ""
         prompt = (
             f"{prev_block}Нові старі репліки діалогу:\n" + "\n".join(lines) + "\n\n"
-            "Стисло (до 500 символів українською) онови вижимку розмови: головні теми, домовленості, відкриті питання. "
+            "Стисло (до 1500 символів українською) онови вижимку розмови: головні теми, домовленості, відкриті питання, важливі деталі. "
             "Без привітань, без форматування, лише факти."
         )
         try:
@@ -1505,14 +1583,14 @@ class GeminiBrain:
                 self.news_model,
                 {
                     "contents": [{"role": "user", "parts": [{"text": prompt}]}],
-                    "generationConfig": {"temperature": 0.1, "maxOutputTokens": 256},
+                    "generationConfig": {"temperature": 0.1, "maxOutputTokens": 512},
                 },
                 timeout=20,
                 chat_id=user.chat_id,
             )
             cands = data.get("candidates") or []
             parts = ((cands[0].get("content") or {}).get("parts") or []) if cands else []
-            new_sum = "".join(p.get("text", "") for p in parts if not p.get("thought")).strip()[:900]
+            new_sum = "".join(p.get("text", "") for p in parts if not p.get("thought")).strip()[:2200]
             if new_sum:
                 new_last_id = int(older[-1]["id"])
                 self.storage.set_conversation_summary(user.chat_id, new_sum, new_last_id)
@@ -1572,11 +1650,12 @@ class GeminiBrain:
     ) -> ChatResult:
         current_ts = int(time.time()) if now_ts is None else int(now_ts)
         tz = user.zoneinfo()
-        history_limit = 6 if user.is_system else 10
+        history_limit = 6 if user.is_system else 20
         history = self.storage.get_recent_messages(user.chat_id, limit=history_limit)
+        oldest_recent_id = int(history[0]["id"]) if history and history[0].get("id") else None
         conv_summary = ""
-        if not user.is_system and history and history[0].get("id"):
-            conv_summary = await self._maybe_update_summary(user, int(history[0]["id"]))
+        if not user.is_system and oldest_recent_id is not None:
+            conv_summary = await self._maybe_update_summary(user, oldest_recent_id)
         contents: list[dict[str, Any]] = []
         for m in history:
             role = "user" if m["role"] == "user" else "model"
@@ -1641,6 +1720,41 @@ class GeminiBrain:
             )
             gen_cfg["thinkingConfig"] = {"thinkingBudget": budget}
             print(f"LUMEN_ROUTER user={user.chat_id} mode={mode} budget={budget} ms={ms}", flush=True)
+            if mode == "THINK" and prompt_text and oldest_recent_id is not None:
+                try:
+                    t_emb = time.monotonic()
+                    q_vec = await self.embed_text(prompt_text, task_type="RETRIEVAL_QUERY", chat_id=user.chat_id)
+                    emb_ms = int((time.monotonic() - t_emb) * 1000)
+                    if q_vec:
+                        t_srch = time.monotonic()
+                        windows, top_score = self.storage.search_message_embeddings(
+                            user.chat_id,
+                            q_vec,
+                            before_id=oldest_recent_id,
+                            top_k=12,
+                            min_score=0.55,
+                            window=2,
+                        )
+                        srch_ms = int((time.monotonic() - t_srch) * 1000)
+                        print(f"LUMEN_RAG hits={len(windows)} top={top_score:.3f} emb_ms={emb_ms} search_ms={srch_ms}", flush=True)
+                        if windows:
+                            blocks = []
+                            for w in windows:
+                                w_lines = []
+                                for wm in w:
+                                    who = "Користувач" if wm["role"] == "user" else "Люмен"
+                                    ts_s = f"[{format_local_ts(wm['ts'], tz)}] " if wm.get("ts") else ""
+                                    w_txt = str(wm["text"] or "").strip().replace("\n", " ")
+                                    if len(w_txt) > 500:
+                                        w_txt = w_txt[:500] + "…"
+                                    w_lines.append(f"  {ts_s}{who}: {w_txt}")
+                                blocks.append("\n".join(w_lines))
+                            sys_inst += (
+                                "\n\nРелевантні фрагменти з попередніх розмов (архів, відсортовано за часом):\n"
+                                + "\n---\n".join(blocks)
+                            )
+                except Exception as exc:
+                    print(f"LUMEN_RAG search_err={str(exc)[:160]}", flush=True)
 
         for step in range(5):
             body: dict[str, Any] = {
@@ -1732,8 +1846,11 @@ class GeminiBrain:
         final_text = strip_leading_ts(final_text)
 
         stored_user = prompt_text if attachment is None else f"[Вкладення: {attachment[0]}] {prompt_text}"
-        self.storage.add_message(user.chat_id, "user", stored_user, ts=current_ts)
-        self.storage.add_message(user.chat_id, "model", final_text, ts=int(time.time()))
+        u_msg_id = self.storage.add_message(user.chat_id, "user", stored_user, ts=current_ts)
+        m_msg_id = self.storage.add_message(user.chat_id, "model", final_text, ts=int(time.time()))
+        if not user.is_system:
+            self._schedule_message_index(u_msg_id, user.chat_id, stored_user)
+            self._schedule_message_index(m_msg_id, user.chat_id, final_text)
         return ChatResult(
             text=final_text,
             announced_to_telegram=announced_to_telegram,

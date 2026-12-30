@@ -10,7 +10,7 @@ from datetime import datetime, timezone
 from typing import Any
 
 
-SCHEMA_VERSION = 12
+SCHEMA_VERSION = 13
 HOUSEHOLD_SCOPE = "household"
 HOUSEHOLD_CHAT_ID = "household-automation"
 SHORT_TERM_PREFIX = "short:"
@@ -502,31 +502,177 @@ class LumenStorage:
                     conn.execute("ALTER TABLE reminders ADD COLUMN expires_at INTEGER")
                 if "run_count" not in rem_cols:
                     conn.execute("ALTER TABLE reminders ADD COLUMN run_count INTEGER NOT NULL DEFAULT 0")
+                conn.execute("INSERT OR IGNORE INTO schema_version(version) VALUES (12)")
+                print("LUMEN_STORAGE schema_version=12", flush=True)
+
+            # v13 migration: message_embeddings table for vector archive search (THINK mode RAG)
+            if current_ver < 13:
+                conn.execute(
+                    """
+                    CREATE TABLE IF NOT EXISTS message_embeddings (
+                        message_id INTEGER PRIMARY KEY,
+                        chat_id TEXT NOT NULL,
+                        vec BLOB NOT NULL,
+                        model TEXT NOT NULL DEFAULT '',
+                        created_at INTEGER NOT NULL
+                    )
+                    """
+                )
+                conn.execute(
+                    "CREATE INDEX IF NOT EXISTS idx_msg_emb_chat ON message_embeddings(chat_id)"
+                )
                 conn.execute("INSERT OR IGNORE INTO schema_version(version) VALUES (?)", (SCHEMA_VERSION,))
                 print(f"LUMEN_STORAGE schema_version={SCHEMA_VERSION}", flush=True)
 
     # --- Messages (strictly per chat_id) ---
 
-    def add_message(self, chat_id: str, role: str, text: str, ts: int | None = None) -> None:
+    def add_message(self, chat_id: str, role: str, text: str, ts: int | None = None) -> int | None:
         clean_chat = str(chat_id).strip()
         clean_text = text.strip()
         if not clean_chat or not clean_text:
-            return
+            return None
         stamp = int(time.time()) if ts is None else int(ts)
         with self._conn() as conn:
-            conn.execute(
+            cur = conn.execute(
                 "INSERT INTO messages(chat_id, role, text, ts) VALUES (?, ?, ?, ?)",
                 (clean_chat, role, clean_text[:8000], stamp),
             )
+            msg_id = int(cur.lastrowid) if cur.lastrowid is not None else None
             conn.execute(
                 """
                 DELETE FROM messages
                 WHERE chat_id = ? AND id NOT IN (
-                    SELECT id FROM messages WHERE chat_id = ? ORDER BY id DESC LIMIT 200
+                    SELECT id FROM messages WHERE chat_id = ? ORDER BY id DESC LIMIT 5000
                 )
                 """,
                 (clean_chat, clean_chat),
             )
+            conn.execute(
+                """
+                DELETE FROM message_embeddings
+                WHERE chat_id = ? AND message_id NOT IN (
+                    SELECT id FROM messages WHERE chat_id = ?
+                )
+                """,
+                (clean_chat, clean_chat),
+            )
+        return msg_id
+
+    def save_message_embedding(
+        self,
+        message_id: int,
+        chat_id: str,
+        vec_bytes: bytes,
+        model: str = "gemini-embedding-001",
+    ) -> None:
+        if not message_id or not vec_bytes:
+            return
+        with self._conn() as conn:
+            conn.execute(
+                """
+                INSERT OR REPLACE INTO message_embeddings(message_id, chat_id, vec, model, created_at)
+                VALUES (?, ?, ?, ?, ?)
+                """,
+                (int(message_id), str(chat_id), bytes(vec_bytes), str(model or ""), int(time.time())),
+            )
+
+    def search_message_embeddings(
+        self,
+        chat_id: str,
+        query_vec_bytes: bytes,
+        *,
+        before_id: int | None = None,
+        top_k: int = 12,
+        min_score: float = 0.55,
+        window: int = 2,
+    ) -> tuple[list[list[dict[str, Any]]], float]:
+        """Search archived message embeddings for a single chat_id using cosine similarity.
+        Returns (merged_windows_sorted_chronologically, top_score).
+        """
+        import numpy as np
+
+        if not query_vec_bytes:
+            return [], 0.0
+        q = np.frombuffer(query_vec_bytes, dtype=np.float32)
+        q_norm = float(np.linalg.norm(q))
+        if q.size == 0 or q_norm == 0.0:
+            return [], 0.0
+        q_unit = q / q_norm
+
+        params: list[Any] = [str(chat_id)]
+        where = "chat_id = ?"
+        if before_id is not None:
+            where += " AND message_id < ?"
+            params.append(int(before_id))
+
+        with self._conn() as conn:
+            emb_rows = conn.execute(
+                f"SELECT message_id, vec FROM message_embeddings WHERE {where}",
+                tuple(params),
+            ).fetchall()
+            if not emb_rows:
+                return [], 0.0
+
+            scored: list[tuple[float, int]] = []
+            for r in emb_rows:
+                v = np.frombuffer(r["vec"], dtype=np.float32)
+                if v.size != q.size:
+                    continue
+                v_norm = float(np.linalg.norm(v))
+                if v_norm == 0.0:
+                    continue
+                score = float(np.dot(q_unit, v / v_norm))
+                if score >= min_score:
+                    scored.append((score, int(r["message_id"])))
+
+            if not scored:
+                return [], 0.0
+
+            scored.sort(key=lambda x: x[0], reverse=True)
+            top_score = scored[0][0]
+            top_hits = scored[: max(1, int(top_k))]
+
+            # Fetch all message IDs for this chat before_id to compute ±window neighbors cleanly
+            m_params: list[Any] = [str(chat_id)]
+            m_where = "chat_id = ?"
+            if before_id is not None:
+                m_where += " AND id < ?"
+                m_params.append(int(before_id))
+            all_msgs = conn.execute(
+                f"SELECT id, role, text, ts FROM messages WHERE {m_where} ORDER BY id ASC",
+                tuple(m_params),
+            ).fetchall()
+
+        if not all_msgs:
+            return [], top_score
+
+        id_to_idx = {int(row["id"]): i for i, row in enumerate(all_msgs)}
+        ranges: list[tuple[int, int]] = []
+        n = len(all_msgs)
+        for _score, mid in top_hits:
+            idx = id_to_idx.get(mid)
+            if idx is None:
+                continue
+            lo = max(0, idx - int(window))
+            hi = min(n - 1, idx + int(window))
+            ranges.append((lo, hi))
+
+        if not ranges:
+            return [], top_score
+
+        # Merge overlapping/adjacent ranges and return in chronological order
+        ranges.sort()
+        merged: list[list[int]] = [[ranges[0][0], ranges[0][1]]]
+        for lo, hi in ranges[1:]:
+            if lo <= merged[-1][1] + 1:
+                merged[-1][1] = max(merged[-1][1], hi)
+            else:
+                merged.append([lo, hi])
+
+        windows: list[list[dict[str, Any]]] = []
+        for lo, hi in merged:
+            windows.append([dict(all_msgs[i]) for i in range(lo, hi + 1)])
+        return windows, top_score
 
     def get_recent_messages(self, chat_id: str, limit: int = 30) -> list[dict[str, Any]]:
         clean_chat = str(chat_id).strip()

@@ -3145,12 +3145,14 @@ class LumenServer:
                 "news": "Новини",
                 "events": "Події дому",
                 "voice": "Голос (колонка)",
+                "memory": "Пам'ять (ембединги)",
                 "chat": "Чат / інше",
             } if lang == "uk" else {
                 "books": "Audiobooks",
                 "news": "News",
                 "events": "Home events",
                 "voice": "Voice (speaker)",
+                "memory": "Memory (embeddings)",
                 "chat": "Chat / other",
             }
             m_map: dict[str, float] = {}
