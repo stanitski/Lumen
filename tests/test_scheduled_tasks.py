@@ -51,8 +51,12 @@ class TestNextFireTs(unittest.TestCase):
         base = 1700000000
         self.assertEqual(next_fire_ts(base, "every_15m", "Europe/Kyiv", now_ts=base + 10), base + 900)
         self.assertEqual(next_fire_ts(base, "every_2h", "Europe/Kyiv", now_ts=base + 10), base + 7200)
-        # Safety floor: minimum 5 minutes (300s)
+        # Safety floor: minimum 5 minutes (300s) when unbounded
         self.assertEqual(next_fire_ts(base, "every_1m", "Europe/Kyiv", now_ts=base + 10), base + 300)
+        # Allow 1-minute polling when explicitly bounded by expires_at
+        self.assertEqual(next_fire_ts(base, "every_1m", "Europe/Kyiv", now_ts=base + 10, expires_at=base + 900), base + 60)
+        # Stop when next occurrence exceeds expires_at
+        self.assertIsNone(next_fire_ts(base + 880, "every_1m", "Europe/Kyiv", now_ts=base + 885, expires_at=base + 900))
 
 
 class TestScheduledTaskStorage(unittest.TestCase):
@@ -69,17 +73,33 @@ class TestScheduledTaskStorage(unittest.TestCase):
                 repeat_rule="daily",
                 action_prompt="Перевір ТГ-канали на балістику",
                 speak=True,
+                expires_at=1700100000,
             )
             self.assertEqual(c["repeat_rule"], "daily")
             self.assertEqual(c["action_prompt"], "Перевір ТГ-канали на балістику")
             self.assertEqual(c["speak"], 1)
+            self.assertEqual(c["expires_at"], 1700100000)
+            self.assertEqual(c["run_count"], 0)
 
             st.reschedule_reminder(c["id"], 1700086400, sent_at=1700000005)
             after = st.get_reminder(c["id"])
             self.assertEqual(after["status"], "pending")
             self.assertEqual(after["fire_at"], 1700086400)
+            self.assertEqual(after["run_count"], 1)
 
-            upd = st.update_reminder_for_user(c["id"], "123", repeat_rule="weekdays", action_prompt="", speak=False)
+            st.mark_reminder_sent(c["id"], sent_at=1700086405)
+            done = st.get_reminder(c["id"])
+            self.assertEqual(done["status"], "sent")
+            self.assertEqual(done["run_count"], 2)
+
+            c2 = st.create_reminder(
+                target_chat_id="123",
+                author_chat_id="123",
+                text="Тимчасовий",
+                fire_at=1700000000,
+                tz_name="Europe/Kyiv",
+            )
+            upd = st.update_reminder_for_user(c2["id"], "123", repeat_rule="weekdays", action_prompt="", speak=False)
             self.assertEqual(upd["repeat_rule"], "weekdays")
             self.assertEqual(upd["action_prompt"], "")
             self.assertEqual(upd["speak"], 0)

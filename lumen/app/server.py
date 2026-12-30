@@ -82,40 +82,51 @@ def next_daily_fire_ts(fire_at: int, tz_name: str, now_ts: int | None = None) ->
     return int(datetime(candidate.year, candidate.month, candidate.day, base.hour, base.minute, tzinfo=tz).timestamp())
 
 
-def next_fire_ts(fire_at: int, repeat_rule: str, tz_name: str, now_ts: int | None = None) -> int | None:
-    """Compute the next fire_at timestamp for a recurring reminder/task, or None if one-time."""
+def next_fire_ts(
+    fire_at: int,
+    repeat_rule: str,
+    tz_name: str,
+    now_ts: int | None = None,
+    expires_at: int | None = None,
+) -> int | None:
+    """Compute the next fire_at timestamp for a recurring reminder/task, or None if one-time or expired."""
     rule = str(repeat_rule or "").strip().lower()
     if not rule or rule in ("once", "none", "single"):
         return None
     ref_now = int(time.time()) if now_ts is None else int(now_ts)
     if rule == "daily":
-        return next_daily_fire_ts(fire_at, tz_name, now_ts=ref_now)
-    if rule == "weekdays":
+        nxt = next_daily_fire_ts(fire_at, tz_name, now_ts=ref_now)
+    elif rule == "weekdays":
         tz = ZoneInfo(tz_name or "Europe/Kyiv")
         base = datetime.fromtimestamp(int(fire_at), tz=tz)
         now_dt = datetime.fromtimestamp(ref_now, tz=tz)
         d = base.date() + timedelta(days=1)
         while d.weekday() >= 5 or datetime(d.year, d.month, d.day, base.hour, base.minute, tzinfo=tz) <= now_dt:
             d += timedelta(days=1)
-        return int(datetime(d.year, d.month, d.day, base.hour, base.minute, tzinfo=tz).timestamp())
-    if rule == "weekly":
+        nxt = int(datetime(d.year, d.month, d.day, base.hour, base.minute, tzinfo=tz).timestamp())
+    elif rule == "weekly":
         tz = ZoneInfo(tz_name or "Europe/Kyiv")
         base = datetime.fromtimestamp(int(fire_at), tz=tz)
         now_dt = datetime.fromtimestamp(ref_now, tz=tz)
         d = base.date() + timedelta(days=7)
         while datetime(d.year, d.month, d.day, base.hour, base.minute, tzinfo=tz) <= now_dt:
             d += timedelta(days=7)
-        return int(datetime(d.year, d.month, d.day, base.hour, base.minute, tzinfo=tz).timestamp())
-    m = re.fullmatch(r"every_(\d+)([mh])", rule)
-    if m:
+        nxt = int(datetime(d.year, d.month, d.day, base.hour, base.minute, tzinfo=tz).timestamp())
+    else:
+        m = re.fullmatch(r"every_(\d+)([mh])", rule)
+        if not m:
+            return None
         num = int(m.group(1))
         step = num * (60 if m.group(2) == "m" else 3600)
-        step = max(step, 300)  # minimum 5-minute safety floor
+        # Allow 1-minute polling when explicitly bounded by expires_at; otherwise enforce 5-minute safety floor
+        min_step = 60 if expires_at is not None else 300
+        step = max(step, min_step)
         nxt = int(fire_at) + step
         while nxt <= ref_now:
             nxt += step
-        return nxt
-    return None
+    if expires_at is not None and nxt > int(expires_at):
+        return None
+    return nxt
 
 
 def load_json_file(path: str, default: dict[str, Any]) -> dict[str, Any]:
@@ -1902,7 +1913,10 @@ class LumenServer:
                 rep = f" 🔁{escape_html(r['repeat_rule'])}" if r.get("repeat_rule") else ""
                 ai_badge = " 🤖" if r.get("action_prompt") else ""
                 spk_badge = " 🔊" if r.get("speak") else ""
-                lines.append(f"• #{r['id']}{ai_badge}{spk_badge} [{format_local_ts(r['fire_at'], tz)}]{rep} ({escape_html(who)}): {escape_html(r['text'])}")
+                rc = int(r.get("run_count") or 0)
+                cnt_badge = f" ×{rc}" if rc > 0 else ""
+                exp_badge = f" до {format_local_ts(r['expires_at'], tz)[11:16]}" if r.get("expires_at") else ""
+                lines.append(f"• #{r['id']}{ai_badge}{spk_badge} [{format_local_ts(r['fire_at'], tz)}]{rep}{exp_badge}{cnt_badge} ({escape_html(who)}): {escape_html(r['text'])}")
             return "\n".join(lines), None
         if cmd == "/books":
             return self._build_books_overview(user)
@@ -3562,7 +3576,8 @@ class LumenServer:
                     late_tag = " (із запізненням)" if overdue_sec > 120 else ""
 
                     # Reschedule or mark sent BEFORE running any async task to prevent double-firing
-                    nxt = next_fire_ts(int(r["fire_at"]), repeat_rule, tz_name, now_ts=now_ts)
+                    exp_at = int(r["expires_at"]) if r.get("expires_at") is not None else None
+                    nxt = next_fire_ts(int(r["fire_at"]), repeat_rule, tz_name, now_ts=now_ts, expires_at=exp_at)
                     if nxt is not None:
                         self.storage.reschedule_reminder(rid, nxt, sent_at=now_ts)
                     else:

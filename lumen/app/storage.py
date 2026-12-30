@@ -10,7 +10,7 @@ from datetime import datetime, timezone
 from typing import Any
 
 
-SCHEMA_VERSION = 11
+SCHEMA_VERSION = 12
 HOUSEHOLD_SCOPE = "household"
 HOUSEHOLD_CHAT_ID = "household-automation"
 SHORT_TERM_PREFIX = "short:"
@@ -139,6 +139,8 @@ class LumenStorage:
                     repeat_rule TEXT NOT NULL DEFAULT '',
                     action_prompt TEXT NOT NULL DEFAULT '',
                     speak INTEGER NOT NULL DEFAULT 0,
+                    expires_at INTEGER,
+                    run_count INTEGER NOT NULL DEFAULT 0,
                     escalation_stage INTEGER NOT NULL DEFAULT 0,
                     escalated_at INTEGER,
                     created_at INTEGER NOT NULL,
@@ -487,6 +489,19 @@ class LumenStorage:
                     conn.execute("ALTER TABLE reminders ADD COLUMN action_prompt TEXT NOT NULL DEFAULT ''")
                 if "speak" not in rem_cols:
                     conn.execute("ALTER TABLE reminders ADD COLUMN speak INTEGER NOT NULL DEFAULT 0")
+                conn.execute("INSERT OR IGNORE INTO schema_version(version) VALUES (11)")
+                print("LUMEN_STORAGE schema_version=11", flush=True)
+
+            # v12 migration: add expires_at & run_count to reminders for bounded monitoring & loop visibility
+            if current_ver < 12:
+                rem_cols = {
+                    row["name"]
+                    for row in conn.execute("PRAGMA table_info(reminders)").fetchall()
+                }
+                if "expires_at" not in rem_cols:
+                    conn.execute("ALTER TABLE reminders ADD COLUMN expires_at INTEGER")
+                if "run_count" not in rem_cols:
+                    conn.execute("ALTER TABLE reminders ADD COLUMN run_count INTEGER NOT NULL DEFAULT 0")
                 conn.execute("INSERT OR IGNORE INTO schema_version(version) VALUES (?)", (SCHEMA_VERSION,))
                 print(f"LUMEN_STORAGE schema_version={SCHEMA_VERSION}", flush=True)
 
@@ -742,6 +757,7 @@ class LumenStorage:
         repeat_rule: str = "",
         action_prompt: str = "",
         speak: bool = False,
+        expires_at: int | None = None,
     ) -> dict[str, Any]:
         clean_prompt = str(action_prompt or "").strip()[:2000]
         clean_text = (text.strip() or clean_prompt)[:500]
@@ -749,14 +765,16 @@ class LumenStorage:
             raise ValueError("Reminder text must be non-empty")
         clean_repeat = str(repeat_rule or "").strip().lower()[:32]
         speak_int = 1 if speak else 0
+        exp_val = int(expires_at) if expires_at is not None else None
         now = int(time.time())
         with self._conn() as conn:
             cur = conn.execute(
                 """
                 INSERT INTO reminders(
                     target_chat_id, author_chat_id, text, fire_at, timezone,
-                    status, kind, repeat_rule, action_prompt, speak, escalation_stage, created_at
-                ) VALUES (?, ?, ?, ?, ?, 'pending', ?, ?, ?, ?, 0, ?)
+                    status, kind, repeat_rule, action_prompt, speak, expires_at, run_count,
+                    escalation_stage, created_at
+                ) VALUES (?, ?, ?, ?, ?, 'pending', ?, ?, ?, ?, ?, 0, 0, ?)
                 """,
                 (
                     str(target_chat_id),
@@ -768,6 +786,7 @@ class LumenStorage:
                     clean_repeat,
                     clean_prompt,
                     speak_int,
+                    exp_val,
                     now,
                 ),
             )
@@ -784,6 +803,8 @@ class LumenStorage:
             "repeat_rule": clean_repeat,
             "action_prompt": clean_prompt,
             "speak": speak_int,
+            "expires_at": exp_val,
+            "run_count": 0,
             "escalation_stage": 0,
             "created_at": now,
         }
@@ -826,6 +847,7 @@ class LumenStorage:
         repeat_rule: str | None = None,
         action_prompt: str | None = None,
         speak: bool | None = None,
+        expires_at: int | None = None,
     ) -> dict[str, Any] | None:
         row = self.get_reminder(reminder_id)
         if not row or row["status"] != "pending":
@@ -839,14 +861,15 @@ class LumenStorage:
         new_repeat = str(repeat_rule or "").strip().lower()[:32] if repeat_rule is not None else str(row.get("repeat_rule") or "")
         new_prompt = str(action_prompt or "").strip()[:2000] if action_prompt is not None else str(row.get("action_prompt") or "")
         new_speak = (1 if speak else 0) if speak is not None else int(row.get("speak") or 0)
+        new_exp = int(expires_at) if expires_at is not None else row.get("expires_at")
         with self._conn() as conn:
             conn.execute(
                 """
                 UPDATE reminders
-                SET text = ?, fire_at = ?, timezone = ?, repeat_rule = ?, action_prompt = ?, speak = ?
+                SET text = ?, fire_at = ?, timezone = ?, repeat_rule = ?, action_prompt = ?, speak = ?, expires_at = ?
                 WHERE id = ?
                 """,
-                (new_text, new_fire, new_tz, new_repeat, new_prompt, new_speak, int(reminder_id)),
+                (new_text, new_fire, new_tz, new_repeat, new_prompt, new_speak, new_exp, int(reminder_id)),
             )
         return self.get_reminder(reminder_id)
 
@@ -933,7 +956,7 @@ class LumenStorage:
         stamp = int(time.time()) if sent_at is None else int(sent_at)
         with self._conn() as conn:
             conn.execute(
-                "UPDATE reminders SET status = 'sent', sent_at = ? WHERE id = ?",
+                "UPDATE reminders SET status = 'sent', sent_at = ?, run_count = COALESCE(run_count, 0) + 1 WHERE id = ?",
                 (stamp, int(reminder_id)),
             )
 
@@ -941,7 +964,7 @@ class LumenStorage:
         stamp = int(time.time()) if sent_at is None else int(sent_at)
         with self._conn() as conn:
             conn.execute(
-                "UPDATE reminders SET fire_at = ?, sent_at = ?, status = 'pending' WHERE id = ?",
+                "UPDATE reminders SET fire_at = ?, sent_at = ?, status = 'pending', run_count = COALESCE(run_count, 0) + 1 WHERE id = ?",
                 (int(next_fire_at), stamp, int(reminder_id)),
             )
 

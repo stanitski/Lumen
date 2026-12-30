@@ -71,7 +71,7 @@ CORE_RULES_PROMPT = """Ти — Люмен, спільний розумний п
   • `scope="personal"` — довготривалі особисті факти (цілі, аналізи, вподобання, друзі, постійні звички).
   • `scope="short_term"` — тимчасові нотатки на ~7 днів (їжа за день, зважування, тренування, плани на вихідні, поточний стан). Усе щоденне клади саме сюди!
   • `scope="household"` — спільна пам'ять дому для всіх (коли стосується всього дому або користувач просить «запам'ятай для всіх»).
-- Нагадування та заплановані AI-задачі: коли просять нагадати щось АБО виконати дію за розкладом / через N хвилин (напр. «щодня о 12:00 перевіряй ТГ-канали», «через 5 хв глянь, чи немає балістики», «щопонеділка перевіряй батареї»), викликай `create_reminder`. Для простого нагадування заповни лише `text` (`action_prompt` порожній — спрацює миттєво без LLM). Для самостійної дії заповни `action_prompt` (чітку інструкцію самому собі, які інструменти викликати; якщо нічого важливого — відповісти `SILENT`), за потреби `repeat` (`once`, `daily`, `weekdays`, `weekly`, `every_Nm`, `every_Nh`, мін. 5 хв) та `speak=true` (щоб озвучити на колонці). Час вказуй локальний (`when_local`: `YYYY-MM-DD HH:MM`) або `delay_minutes`. Якщо просять нагадати іншому мешканцю дому — передай `for_resident`.
+- Нагадування та заплановані AI-задачі: коли просять нагадати щось АБО виконати дію за розкладом / через N хвилин (напр. «щодня о 12:00 перевіряй ТГ-канали», «через 5 хв після червоної тривоги протягом 15 хв перевіряй ТГ-канали щохвилини», «щопонеділка перевіряй батареї»), викликай `create_reminder`. Для простого нагадування заповни лише `text` (`action_prompt` порожній — спрацює миттєво без LLM). Для самостійної дії заповни `action_prompt` (чітку інструкцію самому собі, які інструменти викликати; якщо нічого важливого — відповісти `SILENT`), за потреби `repeat` (`once`, `daily`, `weekdays`, `weekly`, `every_Nm`, `every_Nh`), `duration_minutes` (обов'язково для короткого моніторингу типу `every_1m`) та `speak=true`. Якщо інтервал не вказано явно — обирай його розумно з контексту (для тривоги/ракет з `duration_minutes` — `every_1m`/`every_2m`, для звичайних фонових перевірок — `every_1h`). Час вказуй локальний (`when_local`: `YYYY-MM-DD HH:MM`) або `delay_minutes`. Якщо просять нагадати іншому мешканцю дому — передай `for_resident`.
 - У get_health_snapshot / get_states значення null/unknown означає відсутність даних, а НЕ нуль. Не додавай active і total calories разом.
 - Сільпо MCP (silpo_list_tools / silpo_call): можеш шукати товари, перевіряти акції, балабонуси та збирати кошик (фінальне оформлення/оплату завжди підтверджуй із користувачем). Для чеків із фізичного магазину викликай `silpo_get_my_offline_orders` (обов'язково передавай `dateStart`/`dateEnd` для свіжих чеків, напр. останні 2–3 дні, і `limit=5`, а `branchId`/`deliveryType`/`timeslotStart`/`timeslotEnd` бери з кошика/таймслотів). Для онлайн-доставки — `silpo_get_my_online_orders`.
 - Кухня і продукти вдома (спільний список `get_home_products` / `update_home_products`): тримай там ходові продукти (овочі, фрукти, молочка, яйця, м'ясо/риба, зелень, хліб, готові страви; без пакетів, спецій і солі). Коли додаєш продукти з чека Сільпо — вказуй у назві або в `note` початкову вагу/об'єм/кількість із чека (напр. `Сир кисломолочний 5% (350 г)`, `Салат з куркою та авокадо (242 г)`), щоб орієнтуватися в розмірі пачки й порціях (без зайвої бухгалтерії залишків). Коли продукт закінчився — прибери його з `update_home_products` і за потреби додай у `todo.shopping_list`.
@@ -290,7 +290,8 @@ TOOL_DECLARATIONS: list[dict[str, Any]] = [
                 "text": {"type": "STRING", "description": "Текст нагадування або коротка назва запланованої задачі"},
                 "when_local": {"type": "STRING", "description": "Локальна дата і час отримувача: YYYY-MM-DD HH:MM (можна не вказувати, якщо задано delay_minutes)"},
                 "delay_minutes": {"type": "INTEGER", "description": "Опціонально: запустити через N хвилин від зараз (замість when_local)"},
-                "repeat": {"type": "STRING", "description": "Періодичність: once (за замовч.), daily, weekdays, weekly, або every_Nm / every_Nh (напр. every_30m, every_2h; мінімум 5 хв)"},
+                "repeat": {"type": "STRING", "description": "Періодичність: once (за замовч.), daily, weekdays, weekly, або every_Nm / every_Nh (напр. every_1m з duration_minutes для тривоги, every_1h для фону; без duration_minutes мінімум every_5m)"},
+                "duration_minutes": {"type": "INTEGER", "description": "Опціонально: скільки хвилин після першого запуску діятиме повторювана задача (напр. 15 — щоб автоматично зупинилась через 15 хв)"},
                 "action_prompt": {"type": "STRING", "description": "Опціонально: інструкція самому собі, яку виконати з інструментами, коли настане час (якщо нічого важливого — відповідати SILENT)"},
                 "speak": {"type": "BOOLEAN", "description": "Опціонально: true, щоб також озвучити результат голосом на колонці"},
                 "for_resident": {"type": "STRING", "description": "Опціонально: ім'я іншого мешканця дому (якщо порожньо — для себе)"},
@@ -955,6 +956,10 @@ class GeminiBrain:
 
         if name == "create_reminder":
             for_name = str(args.get("for_resident") or "").strip()
+            dur_raw = args.get("duration_minutes")
+            duration_min = int(dur_raw) if dur_raw is not None and str(dur_raw).strip() != "" else None
+            if duration_min is not None and (duration_min < 1 or duration_min > 1440):
+                return {"error": "duration_minutes має бути від 1 до 1440."}
             raw_repeat = str(args.get("repeat") or "").strip().lower()
             if raw_repeat in ("once", "none", "single"):
                 repeat_rule = ""
@@ -963,8 +968,9 @@ class GeminiBrain:
             elif re.fullmatch(r"every_\d+[mh]", raw_repeat):
                 unit = raw_repeat[-1]
                 num = int(raw_repeat[6:-1])
-                if (unit == "m" and (num < 5 or num > 1440)) or (unit == "h" and (num < 1 or num > 168)):
-                    return {"error": "Інтервал має бути від every_5m до every_1440m або від every_1h до every_168h."}
+                min_m = 1 if duration_min is not None else 5
+                if (unit == "m" and (num < min_m or num > 1440)) or (unit == "h" and (num < 1 or num > 168)):
+                    return {"error": f"Для {'обмеженої в часі' if duration_min is not None else 'безстрокової'} задачі інтервал має бути від every_{min_m}m до every_1440m або every_1h..every_168h."}
                 repeat_rule = raw_repeat
             elif raw_repeat:
                 return {"error": f"Невідома періодичність '{raw_repeat}'. Використовуй: once, daily, weekdays, weekly, every_Nm або every_Nh."}
@@ -986,6 +992,15 @@ class GeminiBrain:
                     raise ValueError("Вкажи when_local (YYYY-MM-DD HH:MM) або delay_minutes.")
                 return parse_local_datetime(when_str, tz_obj)
 
+            def _resolve_expires_at(fire_ts: int) -> int | None:
+                if duration_min is not None:
+                    return int(fire_ts) + duration_min * 60
+                # Auto-cap frequent minute-level tasks at 60 min if user didn't specify duration
+                m_int = re.fullmatch(r"every_(\d+)m", repeat_rule)
+                if m_int and int(m_int.group(1)) < 15:
+                    return int(fire_ts) + 3600
+                return None
+
             if for_name.lower() in ("all", "всі", "всім", "усі", "усім", "everyone"):
                 if not user.has_cap("reminders_others"):
                     return {"error": "Access denied: reminders_others is disabled for this user"}
@@ -998,6 +1013,7 @@ class GeminiBrain:
                     fire_at = _resolve_fire_at(tz_t)
                     if fire_at <= int(time.time()):
                         continue
+                    exp_at = _resolve_expires_at(fire_at)
                     c = self.storage.create_reminder(
                         target_chat_id=tu.chat_id,
                         author_chat_id=user.chat_id,
@@ -1007,6 +1023,7 @@ class GeminiBrain:
                         repeat_rule=repeat_rule,
                         action_prompt=action_prompt,
                         speak=speak_flag,
+                        expires_at=exp_at,
                     )
                     created_list.append({"id": c["id"], "for": tu.effective_name, "when_local": format_local_ts(c["fire_at"], tz_t), "repeat": repeat_rule})
                 if not created_list:
@@ -1028,6 +1045,7 @@ class GeminiBrain:
             fire_at = _resolve_fire_at(target_tz)
             if fire_at <= int(time.time()):
                 return {"error": "Час нагадування вже минув. Вкажи майбутній час."}
+            exp_at = _resolve_expires_at(fire_at)
             created = self.storage.create_reminder(
                 target_chat_id=target_user.chat_id,
                 author_chat_id=user.chat_id,
@@ -1037,12 +1055,14 @@ class GeminiBrain:
                 repeat_rule=repeat_rule,
                 action_prompt=action_prompt,
                 speak=speak_flag,
+                expires_at=exp_at,
             )
             return {
                 "ok": True,
                 "id": created["id"],
                 "for": target_user.effective_name,
                 "when_local": format_local_ts(created["fire_at"], target_tz),
+                "expires_local": format_local_ts(exp_at, target_tz) if exp_at else "",
                 "timezone": target_user.timezone,
                 "text": created["text"],
                 "repeat": created["repeat_rule"],
@@ -1063,6 +1083,8 @@ class GeminiBrain:
                     "repeat": r.get("repeat_rule") or "",
                     "action_prompt": r.get("action_prompt") or "",
                     "speak": bool(r.get("speak")),
+                    "run_count": int(r.get("run_count") or 0),
+                    "expires_local": format_local_ts(r["expires_at"], tz) if r.get("expires_at") else "",
                     "when_local": format_local_ts(r["fire_at"], tz),
                     "timezone": r["timezone"],
                     "for": self._name_lookup(r["target_chat_id"]),
