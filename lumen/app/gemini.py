@@ -1236,8 +1236,16 @@ class GeminiBrain:
         clean_text = str(text or "").strip()
         if not clean_text:
             raise ValueError("Empty TTS text")
+        part: dict[str, Any] = {"text": clean_text}
+        hint_lower = str(style_hint or "").strip().lower()
+        # Apply structured delivery style ONLY for news bulletins so everything else stays lively and expressive.
+        use_news_style = "радіоновин" in hint_lower or "news anchor" in hint_lower or hint_lower == "news"
+        if use_news_style:
+            part["speechMetadata"] = {
+                "style": "neutral, calm radio news anchor, steady factual pace, even intonation, no theatrical emotion"
+            }
         body: dict[str, Any] = {
-            "contents": [{"role": "user", "parts": [{"text": clean_text}]}],
+            "contents": [{"role": "user", "parts": [part]}],
             "generationConfig": {
                 "responseModalities": ["AUDIO"],
                 "speechConfig": {
@@ -1249,11 +1257,14 @@ class GeminiBrain:
                 },
             },
         }
-        # NOTE: gemini-*-tts does not support systemInstruction ("Developer instruction is not enabled")
-        # and concatenating prose prompts into contents causes it to read them aloud / shift accent.
-        # Keep contents strictly verbatim until a structured style field is available.
-        _ = style_hint
-        data = await self._generate(self.tts_model, body, timeout=timeout, chat_id=chat_id)
+        try:
+            data = await self._generate(self.tts_model, body, timeout=timeout, chat_id=chat_id)
+        except Exception as exc:
+            if "speechMetadata" not in part:
+                raise
+            print(f"LUMEN_TTS style_fallback model={self.tts_model} err={str(exc)[:180]}", flush=True)
+            part.pop("speechMetadata", None)
+            data = await self._generate(self.tts_model, body, timeout=timeout, chat_id=chat_id)
         for cand in (data.get("candidates") or []):
             for part in ((cand.get("content") or {}).get("parts") or []):
                 inline = part.get("inlineData") or part.get("inline_data")
