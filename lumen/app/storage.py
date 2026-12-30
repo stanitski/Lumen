@@ -10,7 +10,7 @@ from datetime import datetime, timezone
 from typing import Any
 
 
-SCHEMA_VERSION = 10
+SCHEMA_VERSION = 11
 HOUSEHOLD_SCOPE = "household"
 HOUSEHOLD_CHAT_ID = "household-automation"
 SHORT_TERM_PREFIX = "short:"
@@ -137,6 +137,8 @@ class LumenStorage:
                     status TEXT NOT NULL DEFAULT 'pending',
                     kind TEXT NOT NULL DEFAULT 'reminder',
                     repeat_rule TEXT NOT NULL DEFAULT '',
+                    action_prompt TEXT NOT NULL DEFAULT '',
+                    speak INTEGER NOT NULL DEFAULT 0,
                     escalation_stage INTEGER NOT NULL DEFAULT 0,
                     escalated_at INTEGER,
                     created_at INTEGER NOT NULL,
@@ -472,6 +474,19 @@ class LumenStorage:
                     )
                     """
                 )
+                conn.execute("INSERT OR IGNORE INTO schema_version(version) VALUES (10)")
+                print("LUMEN_STORAGE schema_version=10", flush=True)
+
+            # v11 migration: add action_prompt & speak columns to reminders (scheduled AI tasks)
+            if current_ver < 11:
+                rem_cols = {
+                    row["name"]
+                    for row in conn.execute("PRAGMA table_info(reminders)").fetchall()
+                }
+                if "action_prompt" not in rem_cols:
+                    conn.execute("ALTER TABLE reminders ADD COLUMN action_prompt TEXT NOT NULL DEFAULT ''")
+                if "speak" not in rem_cols:
+                    conn.execute("ALTER TABLE reminders ADD COLUMN speak INTEGER NOT NULL DEFAULT 0")
                 conn.execute("INSERT OR IGNORE INTO schema_version(version) VALUES (?)", (SCHEMA_VERSION,))
                 print(f"LUMEN_STORAGE schema_version={SCHEMA_VERSION}", flush=True)
 
@@ -725,18 +740,23 @@ class LumenStorage:
         tz_name: str,
         kind: str = "reminder",
         repeat_rule: str = "",
+        action_prompt: str = "",
+        speak: bool = False,
     ) -> dict[str, Any]:
-        clean_text = text.strip()[:500]
+        clean_prompt = str(action_prompt or "").strip()[:2000]
+        clean_text = (text.strip() or clean_prompt)[:500]
         if not clean_text:
             raise ValueError("Reminder text must be non-empty")
+        clean_repeat = str(repeat_rule or "").strip().lower()[:32]
+        speak_int = 1 if speak else 0
         now = int(time.time())
         with self._conn() as conn:
             cur = conn.execute(
                 """
                 INSERT INTO reminders(
                     target_chat_id, author_chat_id, text, fire_at, timezone,
-                    status, kind, repeat_rule, escalation_stage, created_at
-                ) VALUES (?, ?, ?, ?, ?, 'pending', ?, ?, 0, ?)
+                    status, kind, repeat_rule, action_prompt, speak, escalation_stage, created_at
+                ) VALUES (?, ?, ?, ?, ?, 'pending', ?, ?, ?, ?, 0, ?)
                 """,
                 (
                     str(target_chat_id),
@@ -745,7 +765,9 @@ class LumenStorage:
                     int(fire_at),
                     str(tz_name),
                     str(kind or "reminder"),
-                    str(repeat_rule or ""),
+                    clean_repeat,
+                    clean_prompt,
+                    speak_int,
                     now,
                 ),
             )
@@ -759,7 +781,9 @@ class LumenStorage:
             "timezone": str(tz_name),
             "status": "pending",
             "kind": str(kind or "reminder"),
-            "repeat_rule": str(repeat_rule or ""),
+            "repeat_rule": clean_repeat,
+            "action_prompt": clean_prompt,
+            "speak": speak_int,
             "escalation_stage": 0,
             "created_at": now,
         }
@@ -799,6 +823,9 @@ class LumenStorage:
         text: str | None = None,
         fire_at: int | None = None,
         tz_name: str | None = None,
+        repeat_rule: str | None = None,
+        action_prompt: str | None = None,
+        speak: bool | None = None,
     ) -> dict[str, Any] | None:
         row = self.get_reminder(reminder_id)
         if not row or row["status"] != "pending":
@@ -809,10 +836,17 @@ class LumenStorage:
         new_text = (text.strip()[:500] if text is not None and text.strip() else row["text"])
         new_fire = int(fire_at) if fire_at is not None else int(row["fire_at"])
         new_tz = str(tz_name) if tz_name else str(row["timezone"])
+        new_repeat = str(repeat_rule or "").strip().lower()[:32] if repeat_rule is not None else str(row.get("repeat_rule") or "")
+        new_prompt = str(action_prompt or "").strip()[:2000] if action_prompt is not None else str(row.get("action_prompt") or "")
+        new_speak = (1 if speak else 0) if speak is not None else int(row.get("speak") or 0)
         with self._conn() as conn:
             conn.execute(
-                "UPDATE reminders SET text = ?, fire_at = ?, timezone = ? WHERE id = ?",
-                (new_text, new_fire, new_tz, int(reminder_id)),
+                """
+                UPDATE reminders
+                SET text = ?, fire_at = ?, timezone = ?, repeat_rule = ?, action_prompt = ?, speak = ?
+                WHERE id = ?
+                """,
+                (new_text, new_fire, new_tz, new_repeat, new_prompt, new_speak, int(reminder_id)),
             )
         return self.get_reminder(reminder_id)
 
@@ -901,6 +935,14 @@ class LumenStorage:
             conn.execute(
                 "UPDATE reminders SET status = 'sent', sent_at = ? WHERE id = ?",
                 (stamp, int(reminder_id)),
+            )
+
+    def reschedule_reminder(self, reminder_id: int, next_fire_at: int, sent_at: int | None = None) -> None:
+        stamp = int(time.time()) if sent_at is None else int(sent_at)
+        with self._conn() as conn:
+            conn.execute(
+                "UPDATE reminders SET fire_at = ?, sent_at = ?, status = 'pending' WHERE id = ?",
+                (int(next_fire_at), stamp, int(reminder_id)),
             )
 
     # --- Shopping list authors ---

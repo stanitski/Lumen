@@ -71,7 +71,7 @@ CORE_RULES_PROMPT = """Ти — Люмен, спільний розумний п
   • `scope="personal"` — довготривалі особисті факти (цілі, аналізи, вподобання, друзі, постійні звички).
   • `scope="short_term"` — тимчасові нотатки на ~7 днів (їжа за день, зважування, тренування, плани на вихідні, поточний стан). Усе щоденне клади саме сюди!
   • `scope="household"` — спільна пам'ять дому для всіх (коли стосується всього дому або користувач просить «запам'ятай для всіх»).
-- Нагадування: коли просять нагадати щось, викликай create_reminder з точним локальним часом отримувача у форматі `YYYY-MM-DD HH:MM`. Якщо просять нагадати іншому мешканцю дому — передай `for_resident`.
+- Нагадування та заплановані AI-задачі: коли просять нагадати щось АБО виконати дію за розкладом / через N хвилин (напр. «щодня о 12:00 перевіряй ТГ-канали», «через 5 хв глянь, чи немає балістики», «щопонеділка перевіряй батареї»), викликай `create_reminder`. Для простого нагадування заповни лише `text` (`action_prompt` порожній — спрацює миттєво без LLM). Для самостійної дії заповни `action_prompt` (чітку інструкцію самому собі, які інструменти викликати; якщо нічого важливого — відповісти `SILENT`), за потреби `repeat` (`once`, `daily`, `weekdays`, `weekly`, `every_Nm`, `every_Nh`, мін. 5 хв) та `speak=true` (щоб озвучити на колонці). Час вказуй локальний (`when_local`: `YYYY-MM-DD HH:MM`) або `delay_minutes`. Якщо просять нагадати іншому мешканцю дому — передай `for_resident`.
 - У get_health_snapshot / get_states значення null/unknown означає відсутність даних, а НЕ нуль. Не додавай active і total calories разом.
 - Сільпо MCP (silpo_list_tools / silpo_call): можеш шукати товари, перевіряти акції, балабонуси та збирати кошик (фінальне оформлення/оплату завжди підтверджуй із користувачем). Для чеків із фізичного магазину викликай `silpo_get_my_offline_orders` (обов'язково передавай `dateStart`/`dateEnd` для свіжих чеків, напр. останні 2–3 дні, і `limit=5`, а `branchId`/`deliveryType`/`timeslotStart`/`timeslotEnd` бери з кошика/таймслотів). Для онлайн-доставки — `silpo_get_my_online_orders`.
 - Кухня і продукти вдома (спільний список `get_home_products` / `update_home_products`): тримай там ходові продукти (овочі, фрукти, молочка, яйця, м'ясо/риба, зелень, хліб, готові страви; без пакетів, спецій і солі). Коли додаєш продукти з чека Сільпо — вказуй у назві або в `note` початкову вагу/об'єм/кількість із чека (напр. `Сир кисломолочний 5% (350 г)`, `Салат з куркою та авокадо (242 г)`), щоб орієнтуватися в розмірі пачки й порціях (без зайвої бухгалтерії залишків). Коли продукт закінчився — прибери його з `update_home_products` і за потреби додай у `todo.shopping_list`.
@@ -283,31 +283,38 @@ TOOL_DECLARATIONS: list[dict[str, Any]] = [
     },
     {
         "name": "create_reminder",
-        "description": "Створити одноразове нагадування для себе або (якщо дозволено) для іншого мешканця дому. Час вказуй локальний для отримувача у форматі YYYY-MM-DD HH:MM.",
+        "description": "Створити одноразове або періодичне нагадування чи заплановану AI-задачу для себе (або, якщо дозволено, просте нагадування іншому мешканцю дому). Якщо action_prompt порожній — миттєво надсилає text. Якщо action_prompt заповнений — у вказаний час Люмен сам виконає цю інструкцію з усіма інструментами (ТГ-канали, HA, погода, календар тощо); якщо відповідь SILENT — тихо мовчить.",
         "parameters": {
             "type": "OBJECT",
             "properties": {
-                "text": {"type": "STRING", "description": "Текст нагадування"},
-                "when_local": {"type": "STRING", "description": "Локальна дата і час отримувача: YYYY-MM-DD HH:MM"},
+                "text": {"type": "STRING", "description": "Текст нагадування або коротка назва запланованої задачі"},
+                "when_local": {"type": "STRING", "description": "Локальна дата і час отримувача: YYYY-MM-DD HH:MM (можна не вказувати, якщо задано delay_minutes)"},
+                "delay_minutes": {"type": "INTEGER", "description": "Опціонально: запустити через N хвилин від зараз (замість when_local)"},
+                "repeat": {"type": "STRING", "description": "Періодичність: once (за замовч.), daily, weekdays, weekly, або every_Nm / every_Nh (напр. every_30m, every_2h; мінімум 5 хв)"},
+                "action_prompt": {"type": "STRING", "description": "Опціонально: інструкція самому собі, яку виконати з інструментами, коли настане час (якщо нічого важливого — відповідати SILENT)"},
+                "speak": {"type": "BOOLEAN", "description": "Опціонально: true, щоб також озвучити результат голосом на колонці"},
                 "for_resident": {"type": "STRING", "description": "Опціонально: ім'я іншого мешканця дому (якщо порожньо — для себе)"},
             },
-            "required": ["text", "when_local"],
+            "required": ["text"],
         },
     },
     {
         "name": "list_reminders",
-        "description": "Показати активні нагадування поточного користувача (отримані та створені ним).",
+        "description": "Показати активні нагадування та заплановані AI-задачі поточного користувача.",
         "parameters": {"type": "OBJECT", "properties": {}},
     },
     {
         "name": "update_reminder",
-        "description": "Змінити текст або час активного нагадування за його id.",
+        "description": "Змінити текст, час, періодичність, action_prompt або speak активного нагадування/задачі за його id.",
         "parameters": {
             "type": "OBJECT",
             "properties": {
                 "id": {"type": "INTEGER"},
                 "text": {"type": "STRING"},
                 "when_local": {"type": "STRING", "description": "Новий локальний час отримувача: YYYY-MM-DD HH:MM"},
+                "repeat": {"type": "STRING", "description": "Нова періодичність: once, daily, weekdays, weekly, every_Nm, every_Nh"},
+                "action_prompt": {"type": "STRING", "description": "Нова інструкція AI-задачі (порожній рядок — перетворити на просте нагадування)"},
+                "speak": {"type": "BOOLEAN"},
             },
             "required": ["id"],
         },
@@ -948,14 +955,47 @@ class GeminiBrain:
 
         if name == "create_reminder":
             for_name = str(args.get("for_resident") or "").strip()
+            raw_repeat = str(args.get("repeat") or "").strip().lower()
+            if raw_repeat in ("once", "none", "single"):
+                repeat_rule = ""
+            elif raw_repeat in ("daily", "weekdays", "weekly"):
+                repeat_rule = raw_repeat
+            elif re.fullmatch(r"every_\d+[mh]", raw_repeat):
+                unit = raw_repeat[-1]
+                num = int(raw_repeat[6:-1])
+                if (unit == "m" and (num < 5 or num > 1440)) or (unit == "h" and (num < 1 or num > 168)):
+                    return {"error": "Інтервал має бути від every_5m до every_1440m або від every_1h до every_168h."}
+                repeat_rule = raw_repeat
+            elif raw_repeat:
+                return {"error": f"Невідома періодичність '{raw_repeat}'. Використовуй: once, daily, weekdays, weekly, every_Nm або every_Nh."}
+            else:
+                repeat_rule = ""
+
+            action_prompt = str(args.get("action_prompt") or "").strip()[:2000]
+            speak_flag = bool(args.get("speak"))
+            delay_min_raw = args.get("delay_minutes")
+            delay_min = int(delay_min_raw) if delay_min_raw is not None and str(delay_min_raw).strip() != "" else None
+            when_str = str(args.get("when_local") or "").strip()
+
+            def _resolve_fire_at(tz_obj: ZoneInfo) -> int:
+                if delay_min is not None:
+                    if delay_min < 1 or delay_min > 525600:
+                        raise ValueError("delay_minutes має бути від 1 до 525600.")
+                    return int(time.time()) + delay_min * 60
+                if not when_str:
+                    raise ValueError("Вкажи when_local (YYYY-MM-DD HH:MM) або delay_minutes.")
+                return parse_local_datetime(when_str, tz_obj)
+
             if for_name.lower() in ("all", "всі", "всім", "усі", "усім", "everyone"):
                 if not user.has_cap("reminders_others"):
                     return {"error": "Access denied: reminders_others is disabled for this user"}
+                if action_prompt and not user.is_admin:
+                    return {"error": "Access denied: заплановані AI-задачі для інших доступні лише адміністратору."}
                 targets = [u for u in self.users.list_approved_residents() if not u.is_system]
                 created_list = []
                 for tu in targets:
                     tz_t = tu.zoneinfo()
-                    fire_at = parse_local_datetime(str(args.get("when_local") or ""), tz_t)
+                    fire_at = _resolve_fire_at(tz_t)
                     if fire_at <= int(time.time()):
                         continue
                     c = self.storage.create_reminder(
@@ -964,8 +1004,11 @@ class GeminiBrain:
                         text=str(args.get("text") or ""),
                         fire_at=fire_at,
                         tz_name=tu.timezone,
+                        repeat_rule=repeat_rule,
+                        action_prompt=action_prompt,
+                        speak=speak_flag,
                     )
-                    created_list.append({"id": c["id"], "for": tu.effective_name, "when_local": format_local_ts(c["fire_at"], tz_t)})
+                    created_list.append({"id": c["id"], "for": tu.effective_name, "when_local": format_local_ts(c["fire_at"], tz_t), "repeat": repeat_rule})
                 if not created_list:
                     return {"error": "Час нагадування вже минув або немає активних мешканців."}
                 return {"ok": True, "created": created_list}
@@ -978,9 +1021,11 @@ class GeminiBrain:
                 if found.chat_id != user.chat_id:
                     if not user.has_cap("reminders_others"):
                         return {"error": "Access denied: reminders_others is disabled for this user"}
+                    if action_prompt and not user.is_admin:
+                        return {"error": "Access denied: заплановані AI-задачі для інших доступні лише адміністратору."}
                     target_user = found
             target_tz = target_user.zoneinfo()
-            fire_at = parse_local_datetime(str(args.get("when_local") or ""), target_tz)
+            fire_at = _resolve_fire_at(target_tz)
             if fire_at <= int(time.time()):
                 return {"error": "Час нагадування вже минув. Вкажи майбутній час."}
             created = self.storage.create_reminder(
@@ -989,6 +1034,9 @@ class GeminiBrain:
                 text=str(args.get("text") or ""),
                 fire_at=fire_at,
                 tz_name=target_user.timezone,
+                repeat_rule=repeat_rule,
+                action_prompt=action_prompt,
+                speak=speak_flag,
             )
             return {
                 "ok": True,
@@ -997,6 +1045,9 @@ class GeminiBrain:
                 "when_local": format_local_ts(created["fire_at"], target_tz),
                 "timezone": target_user.timezone,
                 "text": created["text"],
+                "repeat": created["repeat_rule"],
+                "action_prompt": created["action_prompt"],
+                "speak": bool(created["speak"]),
             }
 
         if name == "list_reminders":
@@ -1010,6 +1061,8 @@ class GeminiBrain:
                     "text": r["text"],
                     "kind": r.get("kind") or "reminder",
                     "repeat": r.get("repeat_rule") or "",
+                    "action_prompt": r.get("action_prompt") or "",
+                    "speak": bool(r.get("speak")),
                     "when_local": format_local_ts(r["fire_at"], tz),
                     "timezone": r["timezone"],
                     "for": self._name_lookup(r["target_chat_id"]),
@@ -1031,12 +1084,34 @@ class GeminiBrain:
                 new_fire = parse_local_datetime(str(args["when_local"]), tz)
                 if new_fire <= int(time.time()):
                     return {"error": "Новий час нагадування вже минув."}
+            new_repeat = None
+            if "repeat" in args and args["repeat"] is not None:
+                rr = str(args["repeat"]).strip().lower()
+                if rr in ("once", "none", "single", ""):
+                    new_repeat = ""
+                elif rr in ("daily", "weekdays", "weekly"):
+                    new_repeat = rr
+                elif re.fullmatch(r"every_\d+[mh]", rr):
+                    unit = rr[-1]
+                    num = int(rr[6:-1])
+                    if (unit == "m" and (num < 5 or num > 1440)) or (unit == "h" and (num < 1 or num > 168)):
+                        return {"error": "Інтервал має бути від every_5m до every_1440m або від every_1h до every_168h."}
+                    new_repeat = rr
+                else:
+                    return {"error": f"Невідома періодичність '{rr}'."}
+            new_prompt = str(args["action_prompt"]) if "action_prompt" in args and args["action_prompt"] is not None else None
+            if new_prompt and existing["target_chat_id"] != user.chat_id and not user.is_admin:
+                return {"error": "Access denied: заплановані AI-задачі для інших доступні лише адміністратору."}
+            new_speak = bool(args["speak"]) if "speak" in args and args["speak"] is not None else None
             updated = self.storage.update_reminder_for_user(
                 rid,
                 user.chat_id,
                 text=str(args["text"]) if args.get("text") else None,
                 fire_at=new_fire,
                 tz_name=t_user.timezone if t_user else existing["timezone"],
+                repeat_rule=new_repeat,
+                action_prompt=new_prompt,
+                speak=new_speak,
             )
             if not updated:
                 return {"error": "Не вдалося оновити нагадування."}
@@ -1044,6 +1119,9 @@ class GeminiBrain:
                 "ok": True,
                 "id": updated["id"],
                 "text": updated["text"],
+                "repeat": updated.get("repeat_rule") or "",
+                "action_prompt": updated.get("action_prompt") or "",
+                "speak": bool(updated.get("speak")),
                 "when_local": format_local_ts(updated["fire_at"], tz),
             }
 

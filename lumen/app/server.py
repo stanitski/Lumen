@@ -82,6 +82,42 @@ def next_daily_fire_ts(fire_at: int, tz_name: str, now_ts: int | None = None) ->
     return int(datetime(candidate.year, candidate.month, candidate.day, base.hour, base.minute, tzinfo=tz).timestamp())
 
 
+def next_fire_ts(fire_at: int, repeat_rule: str, tz_name: str, now_ts: int | None = None) -> int | None:
+    """Compute the next fire_at timestamp for a recurring reminder/task, or None if one-time."""
+    rule = str(repeat_rule or "").strip().lower()
+    if not rule or rule in ("once", "none", "single"):
+        return None
+    ref_now = int(time.time()) if now_ts is None else int(now_ts)
+    if rule == "daily":
+        return next_daily_fire_ts(fire_at, tz_name, now_ts=ref_now)
+    if rule == "weekdays":
+        tz = ZoneInfo(tz_name or "Europe/Kyiv")
+        base = datetime.fromtimestamp(int(fire_at), tz=tz)
+        now_dt = datetime.fromtimestamp(ref_now, tz=tz)
+        d = base.date() + timedelta(days=1)
+        while d.weekday() >= 5 or datetime(d.year, d.month, d.day, base.hour, base.minute, tzinfo=tz) <= now_dt:
+            d += timedelta(days=1)
+        return int(datetime(d.year, d.month, d.day, base.hour, base.minute, tzinfo=tz).timestamp())
+    if rule == "weekly":
+        tz = ZoneInfo(tz_name or "Europe/Kyiv")
+        base = datetime.fromtimestamp(int(fire_at), tz=tz)
+        now_dt = datetime.fromtimestamp(ref_now, tz=tz)
+        d = base.date() + timedelta(days=7)
+        while datetime(d.year, d.month, d.day, base.hour, base.minute, tzinfo=tz) <= now_dt:
+            d += timedelta(days=7)
+        return int(datetime(d.year, d.month, d.day, base.hour, base.minute, tzinfo=tz).timestamp())
+    m = re.fullmatch(r"every_(\d+)([mh])", rule)
+    if m:
+        num = int(m.group(1))
+        step = num * (60 if m.group(2) == "m" else 3600)
+        step = max(step, 300)  # minimum 5-minute safety floor
+        nxt = int(fire_at) + step
+        while nxt <= ref_now:
+            nxt += step
+        return nxt
+    return None
+
+
 def load_json_file(path: str, default: dict[str, Any]) -> dict[str, Any]:
     if not os.path.isfile(path):
         return dict(default)
@@ -1863,7 +1899,10 @@ class LumenServer:
                 t_user = self.users.get(r["target_chat_id"])
                 tz = t_user.zoneinfo() if t_user else ZoneInfo(r.get("timezone") or "Europe/Kyiv")
                 who = t_user.effective_name if t_user else r["target_chat_id"]
-                lines.append(f"• #{r['id']} [{format_local_ts(r['fire_at'], tz)}] ({escape_html(who)}): {escape_html(r['text'])}")
+                rep = f" 🔁{escape_html(r['repeat_rule'])}" if r.get("repeat_rule") else ""
+                ai_badge = " 🤖" if r.get("action_prompt") else ""
+                spk_badge = " 🔊" if r.get("speak") else ""
+                lines.append(f"• #{r['id']}{ai_badge}{spk_badge} [{format_local_ts(r['fire_at'], tz)}]{rep} ({escape_html(who)}): {escape_html(r['text'])}")
             return "\n".join(lines), None
         if cmd == "/books":
             return self._build_books_overview(user)
@@ -3455,18 +3494,94 @@ class LumenServer:
         if self.tg_bot is not None:
             await self.tg_bot.send_message(target_cid, text, reply_markup=kb)
 
+    async def _run_scheduled_task(
+        self,
+        *,
+        rid: int,
+        target_cid: str,
+        label: str,
+        action_prompt: str,
+        speak_flag: bool,
+    ) -> None:
+        if self.brain is None:
+            return
+        user = self.users.get(target_cid)
+        if user is None:
+            print(f"LUMEN_TASK no_user id={rid} target={target_cid}", flush=True)
+            return
+        full_prompt = (
+            f"[ЗАПЛАНОВАНА ЗАДАЧА #{rid}: {label}]\n"
+            f"Виконай цю інструкцію, використовуючи доступні інструменти.\n"
+            f"Якщо немає нічого нового чи важливого для користувача — відповідай ЛИШЕ словом SILENT.\n\n"
+            f"{action_prompt}"
+        )
+        t0 = time.monotonic()
+        ev_tok = TOKEN_CATEGORY.set("events")
+        try:
+            async with self._get_lock(target_cid):
+                res = await self.brain.chat(user, full_prompt)
+            answer = (res.text or "").strip()
+            llm_ms = int((time.monotonic() - t0) * 1000)
+            if is_silent_reply(answer):
+                print(f"LUMEN_TASK silent id={rid} target={target_cid} llm_ms={llm_ms}", flush=True)
+                return
+            await self._send_direct_tg(target_cid, markdown_to_telegram_html(answer))
+            if speak_flag:
+                clean_tts = strip_markdown_for_tts(answer)
+                if clean_tts:
+                    await self.speech.speak(
+                        SpeechRequest(
+                            text=clean_tts,
+                            source="reminder",
+                            priority="normal",
+                            remember=False,
+                            play=True,
+                        )
+                    )
+            print(f"LUMEN_TASK done id={rid} target={target_cid} llm_ms={llm_ms} len={len(answer)} speak={speak_flag}", flush=True)
+        except Exception as exc:
+            print(f"LUMEN_TASK err id={rid} target={target_cid} err={exc}", flush=True)
+        finally:
+            TOKEN_CATEGORY.reset(ev_tok)
+
     async def _reminder_loop(self) -> None:
         while True:
             try:
                 now_ts = int(time.time())
-                # 1. Normal one-time reminders
+                # 1. Reminders & scheduled AI tasks (one-time or recurring)
                 due = self.storage.get_due_reminders(now_ts)
                 for r in due:
                     rid = int(r["id"])
                     target_cid = str(r["target_chat_id"])
                     author_cid = str(r["author_chat_id"])
+                    tz_name = str(r.get("timezone") or "Europe/Kyiv")
+                    repeat_rule = str(r.get("repeat_rule") or "").strip().lower()
+                    action_prompt = str(r.get("action_prompt") or "").strip()
+                    speak_flag = bool(r.get("speak"))
                     overdue_sec = now_ts - int(r["fire_at"])
                     late_tag = " (із запізненням)" if overdue_sec > 120 else ""
+
+                    # Reschedule or mark sent BEFORE running any async task to prevent double-firing
+                    nxt = next_fire_ts(int(r["fire_at"]), repeat_rule, tz_name, now_ts=now_ts)
+                    if nxt is not None:
+                        self.storage.reschedule_reminder(rid, nxt, sent_at=now_ts)
+                    else:
+                        self.storage.mark_reminder_sent(rid, sent_at=now_ts)
+
+                    if action_prompt:
+                        task = asyncio.create_task(
+                            self._run_scheduled_task(
+                                rid=rid,
+                                target_cid=target_cid,
+                                label=str(r.get("text") or ""),
+                                action_prompt=action_prompt,
+                                speak_flag=speak_flag,
+                            )
+                        )
+                        self._bg_tasks.add(task)
+                        task.add_done_callback(self._bg_tasks.discard)
+                        continue
+
                     if author_cid != target_cid:
                         author = self.users.get(author_cid)
                         author_name = author.effective_name if author else "Мешканець"
@@ -3475,9 +3590,18 @@ class LumenServer:
                         msg = f"⏰{late_tag} Нагадую: {escape_html(r['text'])}"
                     try:
                         await self._send_direct_tg(target_cid, msg)
-                        self.storage.mark_reminder_sent(rid, sent_at=now_ts)
                         self.storage.add_message(target_cid, "model", f"[Нагадування] {r['text']}")
-                        print(f"LUMEN_REMINDER sent id={rid} target={target_cid} overdue={overdue_sec}s", flush=True)
+                        if speak_flag:
+                            await self.speech.speak(
+                                SpeechRequest(
+                                    text=str(r["text"]),
+                                    source="reminder",
+                                    priority="normal",
+                                    remember=False,
+                                    play=True,
+                                )
+                            )
+                        print(f"LUMEN_REMINDER sent id={rid} target={target_cid} repeat={repeat_rule or 'once'} overdue={overdue_sec}s", flush=True)
                     except Exception as exc:
                         print(f"LUMEN_REMINDER send_err id={rid} err={exc}", flush=True)
 
