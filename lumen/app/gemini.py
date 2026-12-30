@@ -1,6 +1,7 @@
 """Gemini API REST client with multimodal input, per-user tool filtering, timestamps, scoped memory, and reminders."""
 from __future__ import annotations
 
+import asyncio
 import base64
 import contextvars
 import json
