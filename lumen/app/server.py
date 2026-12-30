@@ -3921,12 +3921,12 @@ class LumenServer:
         return web.Response(text=html, content_type="text/html")
 
     def _ui_scopes(self) -> list[dict[str, str]]:
-        scopes = [{"id": HOUSEHOLD_SCOPE, "category": "household", "label": "🏠 Дім"}]
+        scopes = [{"id": HOUSEHOLD_SCOPE, "category": "household", "owner_id": HOUSEHOLD_SCOPE, "owner_name": "Дім", "label": "🏠 Дім"}]
         for u in self.users.list_approved_residents():
             if u.is_system:
                 continue
-            scopes.append({"id": u.chat_id, "category": "personal", "label": f"👤 {u.effective_name}"})
-            scopes.append({"id": short_term_scope(u.chat_id), "category": "short_term", "label": f"⏳ {u.effective_name} (7 дн)"})
+            scopes.append({"id": u.chat_id, "category": "personal", "owner_id": u.chat_id, "owner_name": u.effective_name, "label": f"👤 {u.effective_name}"})
+            scopes.append({"id": short_term_scope(u.chat_id), "category": "short_term", "owner_id": u.chat_id, "owner_name": u.effective_name, "label": f"⏳ {u.effective_name} (7 дн)"})
         return scopes
 
     async def handle_ui_memory_list(self, request: web.Request) -> web.Response:
@@ -3939,6 +3939,7 @@ class LumenServer:
                 facts.append({
                     "scope": s["id"],
                     "category": s["category"],
+                    "owner_id": s["owner_id"],
                     "scope_label": s["label"],
                     "key": f["key"],
                     "value": f["value"],
@@ -4005,6 +4006,7 @@ class LumenServer:
                     "fire_at": int(r["fire_at"]),
                     "when_local": format_local_ts(r["fire_at"], tz),
                     "expires_local": format_local_ts(r["expires_at"], tz) if r.get("expires_at") else "",
+                    "owner_id": str(r["target_chat_id"]),
                     "for_name": t_user.effective_name if t_user else r["target_chat_id"],
                 })
         items.sort(key=lambda x: x["fire_at"])

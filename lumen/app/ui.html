@@ -138,6 +138,8 @@
     </div>
   </header>
 
+  <div class="toolbar hidden" id="resident-filters"></div>
+
   <section id="tab-memory">
     <div class="toolbar">
       <input class="search" id="mem-search" placeholder="Пошук по ключу або тексту...">
@@ -225,6 +227,7 @@
 <script>
 const state = {
   memFilter: 'all',
+  ownerFilter: 'all',
   facts: [],
   scopes: [],
   reminders: [],
@@ -272,6 +275,32 @@ document.querySelectorAll('#mem-filters .chip').forEach(chip => {
 });
 document.getElementById('mem-search').oninput = renderMemory;
 
+function renderOwnerFilters() {
+  const bar = document.getElementById('resident-filters');
+  const seen = new Set();
+  const owners = [];
+  for (const s of state.scopes) {
+    if (!s.owner_id || seen.has(s.owner_id)) continue;
+    seen.add(s.owner_id);
+    owners.push({ id: s.owner_id, label: s.owner_id === 'household' ? '🏠 Дім' : `👤 ${s.owner_name}` });
+  }
+  if (owners.length <= 1) {
+    bar.classList.add('hidden');
+    return;
+  }
+  bar.classList.remove('hidden');
+  bar.innerHTML = `<button class="chip ${state.ownerFilter === 'all' ? 'active' : ''}" data-owner="all">Усі мешканці</button>` +
+    owners.map(o => `<button class="chip ${state.ownerFilter === o.id ? 'active' : ''}" data-owner="${esc(o.id)}">${esc(o.label)}</button>`).join('');
+  bar.querySelectorAll('.chip').forEach(btn => {
+    btn.onclick = () => {
+      state.ownerFilter = btn.dataset.owner;
+      renderOwnerFilters();
+      renderMemory();
+      renderReminders();
+    };
+  });
+}
+
 async function loadMemory() {
   try {
     const d = await api('./api/ui/memory');
@@ -279,6 +308,7 @@ async function loadMemory() {
     state.scopes = d.scopes || [];
     const sel = document.getElementById('mem-scope');
     sel.innerHTML = state.scopes.map(s => `<option value="${esc(s.id)}">${esc(s.label)}</option>`).join('');
+    renderOwnerFilters();
     renderMemory();
   } catch (e) { toast('Помилка завантаження пам\'яті: ' + e.message); }
 }
@@ -286,6 +316,7 @@ async function loadMemory() {
 function renderMemory() {
   const q = document.getElementById('mem-search').value.trim().toLowerCase();
   const rows = state.facts.filter(f => {
+    if (state.ownerFilter !== 'all' && f.owner_id !== state.ownerFilter) return false;
     if (state.memFilter !== 'all' && f.category !== state.memFilter) return false;
     if (q && !(f.key.toLowerCase().includes(q) || f.value.toLowerCase().includes(q) || (f.scope_label||'').toLowerCase().includes(q))) return false;
     return true;
@@ -370,11 +401,13 @@ async function loadReminders() {
 
 function renderReminders() {
   const box = document.getElementById('rem-list');
-  if (!state.reminders.length) {
+  const rows = state.reminders.filter(r => state.ownerFilter === 'all' || state.ownerFilter === 'household' || r.owner_id === state.ownerFilter);
+  document.getElementById('rem-count').textContent = `Активних: ${rows.length}`;
+  if (!rows.length) {
     box.innerHTML = `<div class="empty">Немає активних нагадувань чи запланованих задач.</div>`;
     return;
   }
-  box.innerHTML = state.reminders.map(r => `
+  box.innerHTML = rows.map(r => `
     <div class="card">
       <div class="card-top">
         <div>
